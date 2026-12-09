@@ -3,12 +3,19 @@ package ru.tvradio;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Списки каналов и радиостанций. */
+/**
+ * Списки каналов и радиостанций.
+ *
+ * Типы источников:
+ *  - id из 32 hex-символов  -> Rutube, поток берётся через api/play/options
+ *  - id начинается с http   -> страница канала, поток перехватывается в WebView
+ *  - isTv == false          -> прямой аудиопоток (радио)
+ */
 public class Data {
 
     public static class Item {
         public final String name;
-        public final String id;      // rutube video id для ТВ, url для радио
+        public final String id;
         public final boolean isTv;
 
         public Item(String name, String id, boolean isTv) {
@@ -17,24 +24,62 @@ public class Data {
             this.isTv = isTv;
         }
 
+        public boolean isPage() {
+            return isTv && id.startsWith("http");
+        }
+
         @Override public String toString() { return name; }
     }
 
+    private static final String P = "https://pervyi-tv.online/";
+
     public static List<Item> tv() {
         List<Item> l = new ArrayList<>();
-        l.add(new Item("ЧЕ",               "5bbff90167d1b1d88fda92376ec7a651", true));
-        l.add(new Item("Домашний",         "4befbf3628d34d93517dfec377743837", true));
-        l.add(new Item("СТС",              "895f3379ab9fee679eb088215263b8d7", true));
-        l.add(new Item("ТВ3",              "7bf12d9c050f9a7ef3728db5730432ae", true));
-        l.add(new Item("Ю",                "5c9327074e25ca86f3111d4085cbbb65", true));
-        l.add(new Item("ТНТ",              "546602986e6a424d74d594876ddb3f04", true));
-        l.add(new Item("ТНТ4",             "c801a7087e29a097192d74c270fbc6c1", true));
-        l.add(new Item("Суббота",          "310744c10a5809da38aa445c952976da", true));
-        l.add(new Item("2x2",              "392b4686b770bae2da6bf5ac4574add5", true));
-        l.add(new Item("РЕН ТВ",           "54395b96ad1a7b49966f46a6eee370a4", true));
-        l.add(new Item("Пятница",          "9f87a9a0cecbe773be6fddcbd93585ac", true));
-        l.add(new Item("ТВЦ",              "92198c96552e3ee4a62cc1735a98ee54", true));
-        l.add(new Item("Звезда",           "5ab908fccfac5bb43ef2b1e4182256b0", true));
+        ch(l, "Первый канал",       "1kanal");
+        ch(l, "Россия 1",           "rossia1");
+        ch(l, "Матч",               "match");
+        ch(l, "НТВ",                "ntv");
+        ch(l, "Пятый канал",        "5kanal");
+        ch(l, "Россия К",           "russiak");
+        ch(l, "Россия 24",          "rossia24");
+        ch(l, "Карусель",           "karusel");
+        ch(l, "ОТР",                "otr");
+        ch(l, "ТВЦ",                "tvc");
+        ch(l, "РЕН ТВ",             "rentv");
+        ch(l, "СПАС",               "spas");
+        ch(l, "СТС",                "sts");
+        ch(l, "Домашний",           "domashniy");
+        ch(l, "ТВ3",                "tv3");
+        ch(l, "Пятница",            "pyatnica");
+        ch(l, "Звезда",             "zvezda");
+        ch(l, "МИР",                "mir");
+        ch(l, "ТНТ",                "tnt");
+        ch(l, "Муз-ТВ",             "muztv");
+        ch(l, "360",                "360sd");
+        ch(l, "Че",                 "che");
+        ch(l, "ТНТ4",               "tnt4");
+        ch(l, "Ю",                  "channelu");
+        ch(l, "Суббота",            "super");
+        ch(l, "СТС Лав",            "stslove");
+        ch(l, "2x2",                "2x2");
+        ch(l, "Советские мультики", "rusmult");
+        ch(l, "BRIDGE CLASSIC",     "br_classic");
+        ch(l, "BRIDGE HIT",         "br_dance");
+        ch(l, "BRIDGE ROCK",        "br_rock");
+        ch(l, "BRIDGE",             "bridgetv");
+        ch(l, "Мир сериала",        "mir-seriala");
+        ch(l, "Хоррор ТВ",          "horror_tv");
+        ch(l, "Роман",              "roman");
+        return l;
+    }
+
+    /** Резервный набор Rutube — на случай, если сайт недоступен. */
+    public static List<Item> tvRutube() {
+        List<Item> l = new ArrayList<>();
+        l.add(new Item("РЕН ТВ (Rutube)",  "54395b96ad1a7b49966f46a6eee370a4", true));
+        l.add(new Item("Пятница (Rutube)", "9f87a9a0cecbe773be6fddcbd93585ac", true));
+        l.add(new Item("ТВЦ (Rutube)",     "92198c96552e3ee4a62cc1735a98ee54", true));
+        l.add(new Item("Звезда (Rutube)",  "5ab908fccfac5bb43ef2b1e4182256b0", true));
         return l;
     }
 
@@ -80,6 +125,10 @@ public class Data {
         add(l, "Breaks",              "https://radiorecord.hostingradio.ru/brks96.aacp");
         add(l, "Trancehouse",         "https://radiorecord.hostingradio.ru/trancehouse96.aacp");
         return l;
+    }
+
+    private static void ch(List<Item> l, String name, String slug) {
+        l.add(new Item(name, P + slug, true));
     }
 
     private static void add(List<Item> l, String name, String url) {

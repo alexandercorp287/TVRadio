@@ -1,19 +1,23 @@
 package ru.tvradio;
 
 import android.app.Activity;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.SurfaceHolder;
-import android.view.WindowManager;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -36,35 +40,37 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private SurfaceView surface;
     private SurfaceHolder holder;
     private TextView title, status, listHeader;
-    private LinearLayout leftPanel;
+    private LinearLayout leftPanel, rootLayout;
     private ListView list;
     private Button btnTv, btnRadio;
+    private FrameLayout videoBox;
+
+    private WebView web;
+    private boolean streamFound = false;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean tvMode = true;
-    private String pendingUrl = null;
-
     private List<Data.Item> items;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
-        // не даём телевизору уходить в сон, пока приложение на экране
+        // не даём устройству уходить в сон, пока приложение на экране
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        int pad = dp(16);
+        int pad = dp(14);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.HORIZONTAL);
-        root.setBackgroundColor(Color.rgb(16, 16, 20));
+        rootLayout = new LinearLayout(this);
+        rootLayout.setOrientation(LinearLayout.HORIZONTAL);
+        rootLayout.setBackgroundColor(Color.rgb(16, 16, 20));
 
-        // ---------- левая колонка ----------
+        // ---------- панель со списком ----------
         LinearLayout left = new LinearLayout(this);
         leftPanel = left;
         left.setOrientation(LinearLayout.VERTICAL);
         left.setPadding(pad, pad, pad / 2, pad);
-        left.setLayoutParams(new LinearLayout.LayoutParams(dp(360), ViewGroup.LayoutParams.MATCH_PARENT));
+        applyPanelWidth();
 
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
@@ -97,34 +103,55 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         list.setBackgroundColor(Color.rgb(24, 24, 30));
         left.addView(list);
 
-        // ---------- правая часть: видео ----------
-        FrameLayout right = new FrameLayout(this);
-        right.setBackgroundColor(Color.BLACK);
-        right.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        // ---------- видео ----------
+        videoBox = new FrameLayout(this);
+        videoBox.setBackgroundColor(Color.BLACK);
+        videoBox.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         surface = new SurfaceView(this);
         holder = surface.getHolder();
         holder.addCallback(this);
-        right.addView(surface, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        videoBox.addView(surface, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         title = new TextView(this);
         title.setTextColor(Color.WHITE);
-        title.setTextSize(22);
-        title.setPadding(dp(24), dp(16), dp(24), dp(8));
+        title.setTextSize(20);
+        title.setPadding(dp(20), dp(12), dp(20), dp(6));
         title.setText("Выберите канал");
-        right.addView(title);
+        videoBox.addView(title);
 
         status = new TextView(this);
         status.setTextColor(Color.rgb(160, 200, 160));
-        status.setTextSize(14);
-        status.setPadding(dp(24), dp(52), dp(24), dp(8));
-        right.addView(status);
+        status.setTextSize(13);
+        status.setPadding(dp(20), dp(44), dp(20), dp(6));
+        videoBox.addView(status);
 
-        root.addView(left);
-        root.addView(right);
-        setContentView(root);
+        rootLayout.addView(left);
+        rootLayout.addView(videoBox);
+        setContentView(rootLayout);
 
         switchMode(true);
+    }
+
+    /** Телевизор/планшет — панель сбоку, телефон — на всю ширину. */
+    private void applyPanelWidth() {
+        if (leftPanel == null) return;
+        boolean wide = isWideScreen();
+        int w = wide ? dp(340) : ViewGroup.LayoutParams.MATCH_PARENT;
+        leftPanel.setLayoutParams(new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private boolean isWideScreen() {
+        int wDp = getResources().getConfiguration().screenWidthDp;
+        int hDp = getResources().getConfiguration().screenHeightDp;
+        return wDp >= 600 && wDp > hDp;   // телевизор, планшет в ландшафте
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyPanelWidth();
     }
 
     // ================= режимы =================
@@ -139,37 +166,41 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 TextView v = (TextView) super.getView(position, convertView, parent);
                 v.setTextColor(Color.WHITE);
                 v.setTextSize(16);
-                v.setPadding(dp(12), dp(10), dp(12), dp(10));
+                v.setPadding(dp(10), dp(12), dp(10), dp(12));
                 return v;
             }
         };
         list.setAdapter(ad);
-        list.setOnItemClickListener((parent, view, position, id) -> play(items.get(position)));
+        list.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                play(items.get(position));
+            }
+        });
 
         btnTv.setEnabled(!tv);
         btnRadio.setEnabled(tv);
-
-        if (tv) list.requestFocus();
-        else list.requestFocus();
+        showPanel();
     }
 
     // ================= воспроизведение =================
 
     private void play(Data.Item item) {
-        hidePanel();
-        stopPlayer();
+        stopAll();
         title.setText(item.name);
+        hidePanel();
 
-        if (item.isTv) {
-            status.setText("Получаю поток Rutube…");
-            resolveRutube(item.id);
-        } else {
+        if (!item.isTv) {
             status.setText("Подключение…");
             startStream(item.id);
+        } else if (item.isPage()) {
+            sniffPage(item.id);
+        } else {
+            status.setText("Получаю поток…");
+            resolveRutube(item.id);
         }
     }
 
-    /** Rutube: берём m3u8 из api/play/options/<id>. */
+    /** Rutube: m3u8 через api/play/options/<id>. */
     private void resolveRutube(final String videoId) {
         new Thread(new Runnable() {
             @Override public void run() {
@@ -208,10 +239,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 ui.post(new Runnable() {
                     @Override public void run() {
                         if (u == null) {
-                            status.setText("Не удалось получить поток" + (e2 == null ? "" : ": " + e2));
+                            status.setText("Поток не найден" + (e2 == null ? "" : ": " + e2));
                             return;
                         }
-                        status.setText("Играю…");
                         startStream(u);
                     }
                 });
@@ -219,15 +249,76 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         }).start();
     }
 
+    /**
+     * Каналы pervyi-tv.online: страница отдаёт поток только через плеер сайта,
+     * поэтому грузим её в WebView и перехватываем запрос к .m3u8.
+     */
+    private void sniffPage(final String pageUrl) {
+        status.setText("Открываю канал…");
+        streamFound = false;
+
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setUserAgentString("Mozilla/5.0 (Linux; Android 11; TV) AppleWebKit/537.36 "
+                + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                try {
+                    String u = request.getUrl().toString();
+                    if (!streamFound && u.contains(".m3u8")) {
+                        streamFound = true;
+                        final String stream = u;
+                        ui.post(new Runnable() {
+                            @Override public void run() {
+                                status.setText("Нашёл поток, запускаю…");
+                                removeWeb();
+                                startStream(stream);
+                            }
+                        });
+                    }
+                } catch (Exception ignored) {}
+                return null;
+            }
+        });
+
+        videoBox.addView(web, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        web.loadUrl(pageUrl);
+
+        // если поток перехватить не удалось — пусть работает плеер сайта
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!streamFound && web != null) {
+                    status.setText("Плеер сайта (Back — список)");
+                }
+            }
+        }, 12000);
+    }
+
+    private void removeWeb() {
+        if (web != null) {
+            try { web.stopLoading(); } catch (Exception ignored) {}
+            try { videoBox.removeView(web); } catch (Exception ignored) {}
+            try { web.destroy(); } catch (Exception ignored) {}
+            web = null;
+        }
+    }
+
     private void startStream(String url) {
+        status.setText("Буферизация…");
         try {
             player = new MediaPlayer();
             player.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            if (tvMode && holder != null) player.setDisplay(holder);
+            if (holder != null) player.setDisplay(holder);
             player.setDataSource(url);
             player.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(MediaPlayer mp) {
-                    status.setText(tvMode ? "В эфире" : "Играет: " + title.getText());
+                    status.setText("Идёт воспроизведение");
                     mp.start();
                 }
             });
@@ -246,7 +337,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         }
     }
 
-    private void stopPlayer() {
+    private void stopAll() {
+        removeWeb();
         if (player != null) {
             try { player.stop(); } catch (Exception ignored) {}
             try { player.release(); } catch (Exception ignored) {}
@@ -254,25 +346,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         }
     }
 
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        stopPlayer();
-    }
+    // ================= панель =================
 
-    // ================= surface =================
-
-    @Override public void surfaceCreated(SurfaceHolder h) {
-        if (player != null) { try { player.setDisplay(h); } catch (Exception ignored) {} }
-    }
-    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {}
-    @Override public void surfaceDestroyed(SurfaceHolder h) {}
-
-    /** Свернуть боковую панель, чтобы видео было на весь экран. */
     private void hidePanel() {
-        if (leftPanel != null && leftPanel.getVisibility() == View.VISIBLE) {
-            leftPanel.setVisibility(View.GONE);
-        }
+        if (leftPanel != null) leftPanel.setVisibility(View.GONE);
     }
 
     private void showPanel() {
@@ -285,13 +362,28 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     @Override
     public boolean onKeyDown(int code, KeyEvent ev) {
         if (leftPanel != null && leftPanel.getVisibility() != View.VISIBLE
-                && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU
-                    || code == KeyEvent.KEYCODE_DPAD_CENTER)) {
+                && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU)) {
+            stopAll();
             showPanel();
             return true;
         }
         return super.onKeyDown(code, ev);
     }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        stopAll();
+    }
+
+    // ================= surface =================
+
+    @Override public void surfaceCreated(SurfaceHolder h) {
+        if (player != null) { try { player.setDisplay(h); } catch (Exception ignored) {} }
+    }
+    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {}
+    @Override public void surfaceDestroyed(SurfaceHolder h) {}
+
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
     }
