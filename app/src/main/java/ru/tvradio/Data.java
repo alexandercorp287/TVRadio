@@ -6,12 +6,13 @@ import java.util.List;
 /**
  * Списки каналов и радиостанций.
  *
- * Типы источников:
- *  - id из 32 hex-символов  -> Rutube, поток берётся через api/play/options
- *  - id начинается с http   -> страница канала, поток перехватывается в WebView
- *  - isTv == false          -> прямой аудиопоток (радио)
+ * Каналы: страницы russia-tv.online/<slug>?region=NN — поток перехватывается в WebView.
+ * Регион NN определяется автоматически по IP (см. Region.java) и подставляется в ссылку.
  */
 public class Data {
+
+    /** Текущий регион для ссылок каналов (ISO-номер, который понимает сайт). */
+    public static volatile String REGION = "";  // пусто = регион определяет сам сайт
 
     public static class Item {
         public final String name;
@@ -24,6 +25,7 @@ public class Data {
             this.isTv = isTv;
         }
 
+        /** Страница канала (нужен перехват потока в WebView). */
         public boolean isPage() {
             return isTv && id.startsWith("http");
         }
@@ -31,55 +33,45 @@ public class Data {
         @Override public String toString() { return name; }
     }
 
-    private static final String P = "https://pervyi-tv.online/";
+    private static final String BASE = "https://russia-tv.online/";
 
     public static List<Item> tv() {
+        String r = REGION;
         List<Item> l = new ArrayList<>();
-        ch(l, "Первый канал",       "1kanal");
-        ch(l, "Россия 1",           "rossia1");
-        ch(l, "Матч",               "match");
-        ch(l, "НТВ",                "ntv");
-        ch(l, "Пятый канал",        "5kanal");
-        ch(l, "Россия К",           "russiak");
-        ch(l, "Россия 24",          "rossia24");
-        ch(l, "Карусель",           "karusel");
-        ch(l, "ОТР",                "otr");
-        ch(l, "ТВЦ",                "tvc");
-        ch(l, "РЕН ТВ",             "rentv");
-        ch(l, "СПАС",               "spas");
-        ch(l, "СТС",                "sts");
-        ch(l, "Домашний",           "domashniy");
-        ch(l, "ТВ3",                "tv3");
-        ch(l, "Пятница",            "pyatnica");
-        ch(l, "Звезда",             "zvezda");
-        ch(l, "МИР",                "mir");
-        ch(l, "ТНТ",                "tnt");
-        ch(l, "Муз-ТВ",             "muztv");
-        ch(l, "360",                "360sd");
-        ch(l, "Че",                 "che");
-        ch(l, "ТНТ4",               "tnt4");
-        ch(l, "Ю",                  "channelu");
-        ch(l, "Суббота",            "super");
-        ch(l, "СТС Лав",            "stslove");
-        ch(l, "2x2",                "2x2");
-        ch(l, "Советские мультики", "rusmult");
-        ch(l, "BRIDGE CLASSIC",     "br_classic");
-        ch(l, "BRIDGE HIT",         "br_dance");
-        ch(l, "BRIDGE ROCK",        "br_rock");
-        ch(l, "BRIDGE",             "bridgetv");
-        ch(l, "Мир сериала",        "mir-seriala");
-        ch(l, "Хоррор ТВ",          "horror_tv");
-        ch(l, "Роман",              "roman");
-        return l;
-    }
-
-    /** Резервный набор Rutube — на случай, если сайт недоступен. */
-    public static List<Item> tvRutube() {
-        List<Item> l = new ArrayList<>();
-        l.add(new Item("РЕН ТВ (Rutube)",  "54395b96ad1a7b49966f46a6eee370a4", true));
-        l.add(new Item("Пятница (Rutube)", "9f87a9a0cecbe773be6fddcbd93585ac", true));
-        l.add(new Item("ТВЦ (Rutube)",     "92198c96552e3ee4a62cc1735a98ee54", true));
-        l.add(new Item("Звезда (Rutube)",  "5ab908fccfac5bb43ef2b1e4182256b0", true));
+        ch(l, "Первый канал",       "1kanal", r);
+        ch(l, "Россия 1",           "rossia1", r);
+        ch(l, "Матч",               "match", r);
+        ch(l, "НТВ",                "ntv", r);
+        ch(l, "Пятый канал",        "5kanal", r);
+        ch(l, "Россия К",           "russiak", r);
+        ch(l, "Россия 24",          "rossia24", r);
+        ch(l, "Карусель",           "karusel", r);
+        ch(l, "ОТР",                "otr", r);
+        ch(l, "ТВЦ",                "tvc", r);
+        ch(l, "РЕН ТВ",             "rentv", r);
+        ch(l, "СПАС",               "spas", r);
+        ch(l, "СТС",                "sts", r);
+        ch(l, "Домашний",           "domashniy", r);
+        ch(l, "ТВ3",                "tv3", r);
+        ch(l, "Пятница",            "pyatnica", r);
+        ch(l, "Звезда",             "zvezda", r);
+        ch(l, "МИР",                "mir", r);
+        ch(l, "ТНТ",                "tnt", r);
+        ch(l, "Муз-ТВ",             "muztv", r);
+        ch(l, "Че",                 "che", r);
+        ch(l, "ТНТ4",               "tnt4", r);
+        ch(l, "Ю",                  "channelu", r);
+        ch(l, "Суббота",            "super", r);
+        ch(l, "СТС Лав",            "stslove", r);
+        ch(l, "2x2",                "2x2", r);
+        ch(l, "Советские мультики", "rusmult", r);
+        ch(l, "BRIDGE CLASSIC",     "br_classic", r);
+        ch(l, "BRIDGE HIT",         "br_dance", r);
+        ch(l, "BRIDGE ROCK",        "br_rock", r);
+        ch(l, "BRIDGE",             "bridgetv", r);
+        ch(l, "Мир сериала",        "mir-seriala", r);
+        ch(l, "Хоррор ТВ",          "horror_tv", r);
+        ch(l, "Роман",              "roman", r);
         return l;
     }
 
@@ -127,8 +119,9 @@ public class Data {
         return l;
     }
 
-    private static void ch(List<Item> l, String name, String slug) {
-        l.add(new Item(name, P + slug, true));
+    private static void ch(List<Item> l, String name, String slug, String region) {
+        String url = region.length() > 0 ? BASE + slug + "?region=" + region : BASE + slug;
+        l.add(new Item(name, url, true));
     }
 
     private static void add(List<Item> l, String name, String url) {

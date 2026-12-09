@@ -132,6 +132,21 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         setContentView(rootLayout);
 
         switchMode(true);
+
+        // регион важен: от него зависит, какой поток отдаст сайт каналов
+        Region.detect(new Runnable() {
+            @Override public void run() {
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        if (tvMode) switchMode(true);
+                        String where = Region.describe();
+                        if (where.length() > 0) {
+                            status.setText("Регион: " + where + " (код " + Data.REGION + ")");
+                        }
+                    }
+                });
+            }
+        });
     }
 
     /** Телевизор/планшет — панель сбоку, телефон — на всю ширину. */
@@ -159,7 +174,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private void switchMode(boolean tv) {
         tvMode = tv;
         items = tv ? Data.tv() : Data.radio();
-        listHeader.setText(tv ? "Телеканалы (" + items.size() + ")" : "Радио (" + items.size() + ")");
+        String where = Region.describe();
+        listHeader.setText(tv
+                ? "Телеканалы (" + items.size() + ")" + (where.length() > 0 ? " · " + where : "")
+                : "Радио (" + items.size() + ")");
 
         ArrayAdapter<Data.Item> ad = new ArrayAdapter<Data.Item>(this, android.R.layout.simple_list_item_1, items) {
             @Override public View getView(int position, View convertView, ViewGroup parent) {
@@ -253,6 +271,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
      * Каналы pervyi-tv.online: страница отдаёт поток только через плеер сайта,
      * поэтому грузим её в WebView и перехватываем запрос к .m3u8.
      */
+    private boolean retryNoRegion = false;
+
     private void sniffPage(final String pageUrl) {
         status.setText("Открываю канал…");
         streamFound = false;
@@ -290,14 +310,21 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         web.loadUrl(pageUrl);
 
-        // если поток перехватить не удалось — пусть работает плеер сайта
+        // если поток не пришёл — один раз повторяем без параметра региона
         ui.postDelayed(new Runnable() {
             @Override public void run() {
-                if (!streamFound && web != null) {
-                    status.setText("Плеер сайта (Back — список)");
+                if (streamFound || web == null) return;
+                if (!retryNoRegion && pageUrl.indexOf("region=") > 0) {
+                    retryNoRegion = true;
+                    String plain = pageUrl.replaceAll("[?&]region=[0-9]+", "");
+                    status.setText("Повтор без региона…");
+                    removeWeb();
+                    sniffPage(plain);
+                    return;
                 }
+                status.setText("Плеер сайта (Back — список)");
             }
-        }, 12000);
+        }, 10000);
     }
 
     private void removeWeb() {
