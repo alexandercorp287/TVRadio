@@ -60,7 +60,7 @@ public class MainActivity extends Activity {
 
         root = new LinearLayout(this);
         root.setBackgroundColor(Color.rgb(14, 14, 18));
-        root.setOrientation(isWide() ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        root.setOrientation(LinearLayout.HORIZONTAL);
 
         // ---------- видео ----------
         videoBox = new LinearLayout(this);
@@ -77,14 +77,14 @@ public class MainActivity extends Activity {
 
         title = new TextView(this);
         title.setTextColor(Color.WHITE);
-        title.setTextSize(isWide() ? 20 : 16);
+        title.setTextSize(scale(20f, 14f, 26f));
         title.setPadding(dp(16), dp(10), dp(16), dp(4));
         title.setText("Выберите канал");
         videoFrame.addView(title);
 
         status = new TextView(this);
         status.setTextColor(Color.rgb(150, 205, 150));
-        status.setTextSize(12);
+        status.setTextSize(scale(12f, 10f, 16f));
         status.setPadding(dp(16), dp(36), dp(16), dp(4));
         videoFrame.addView(status);
 
@@ -136,28 +136,35 @@ public class MainActivity extends Activity {
         return wDp >= 600 && wDp > hDp;   // ТВ / планшет в ландшафте
     }
 
+    /**
+     * Ландшафт всегда. Панель занимает долю ширины экрана (не фикс. dp),
+     * поэтому раскладка сама подстраивается под телефон, планшет и ТВ.
+     */
     private void applyLayout() {
-        if (isWide()) {
-            sidePanel.setLayoutParams(new LinearLayout.LayoutParams(dp(340), ViewGroup.LayoutParams.MATCH_PARENT));
-            videoBox.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-            videoBox.getChildAt(0).setLayoutParams(
-                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+
+        if (playing && !isWide()) {
+            // телефон: во время просмотра видео на весь экран
+            sidePanel.setVisibility(View.GONE);
+            sidePanel.setLayoutParams(new LinearLayout.LayoutParams(0, 0));
+            videoBox.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         } else {
-            int vh = playing ? ViewGroup.LayoutParams.MATCH_PARENT : dp(220);
-            videoBox.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, vh));
-            videoBox.getChildAt(0).setLayoutParams(
-                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                            playing ? 0 : vh, playing ? 1f : 0f));
-            sidePanel.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, playing ? 0f : 1f));
-            sidePanel.setVisibility(playing ? View.INVISIBLE : View.VISIBLE);
+            sidePanel.setVisibility(View.VISIBLE);
+            int panelW = (int) (screenW * (isWide() ? 0.30f : 0.38f));
+            panelW = Math.max(dp(200), Math.min(panelW, dp(430)));
+            sidePanel.setLayoutParams(new LinearLayout.LayoutParams(panelW, ViewGroup.LayoutParams.MATCH_PARENT));
+            videoBox.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         }
+
+        videoBox.getChildAt(0).setLayoutParams(
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
     }
 
     @Override
     public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
-        root.setOrientation(isWide() ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        root.setOrientation(LinearLayout.HORIZONTAL);
         applyLayout();
     }
 
@@ -172,7 +179,7 @@ public class MainActivity extends Activity {
             @Override public View getView(int position, View convertView, ViewGroup parent) {
                 TextView v = (TextView) super.getView(position, convertView, parent);
                 v.setTextColor(Color.WHITE);
-                v.setTextSize(16);
+                v.setTextSize(scale(16f, 13f, 20f));
                 v.setPadding(dp(10), dp(14), dp(10), dp(14));
                 return v;
             }
@@ -381,6 +388,14 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         stopAll();
+    }
+
+    /** Масштаб шрифта от ширины экрана. */
+    private float scale(float base, float min, float max) {
+        float w = getResources().getConfiguration().screenWidthDp;
+        float k = w / 800f;               // 800 dp — эталон
+        float v = base * Math.max(0.75f, Math.min(1.6f, k));
+        return Math.max(min, Math.min(max, v));
     }
 
     private int dp(int v) {
