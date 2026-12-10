@@ -66,6 +66,9 @@ public class MainActivity extends Activity {
     private List<Data.Item> items;
     private int retries = 0;
     private int radioRounds = 0;
+    private int radioAttempt = 0;
+    private int radioStep = 0;   // 0=MediaPlayer, 1=ExoPlayer, 2=MediaPlayer http
+    private String radioUrl = null;
 
     // эквалайзер
     private final Eq eq = new Eq();
@@ -77,10 +80,12 @@ public class MainActivity extends Activity {
     private int eqBand = 0;
     private boolean eqOn = true;
     private int eqAudioSession = 0;
+    private int pendingEqSession = 0;   // подключаем только когда панель реально открыли
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        enableModernTls();
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
@@ -102,7 +107,7 @@ public class MainActivity extends Activity {
         logo.setTextColor(C_TEXT);
         logo.setTypeface(Typeface.DEFAULT_BOLD);
         logo.setTextSize(scale(17f, 13f, 24f));
-        logo.setLetterSpacing(0.12f);
+        spacing(logo, 0.12f);
         header.addView(logo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         tabs = new LinearLayout(this);
@@ -157,7 +162,7 @@ public class MainActivity extends Activity {
         eqFab.setText("ЭКВАЛАЙЗЕР");
         eqFab.setTextColor(C_TEXT);
         eqFab.setTextSize(scale(11f, 9f, 14f));
-        eqFab.setLetterSpacing(0.1f);
+        spacing(eqFab, 0.1f);
         eqFab.setPadding(dp(14), dp(9), dp(14), dp(9));
         eqFab.setBackgroundResource(R.drawable.tile_selector);
         eqFab.setFocusable(true);
@@ -185,7 +190,7 @@ public class MainActivity extends Activity {
         head.setText("ВЫБОР");
         head.setTextColor(C_DIM);
         head.setTextSize(scale(11f, 9f, 13f));
-        head.setLetterSpacing(0.18f);
+        spacing(head, 0.18f);
         head.setPadding(dp(6), 0, 0, dp(8));
         sidePanel.addView(head);
 
@@ -258,7 +263,7 @@ public class MainActivity extends Activity {
         t.setTextColor(C_DIM);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setTextSize(scale(12f, 10f, 15f));
-        t.setLetterSpacing(0.08f);
+        spacing(t, 0.08f);
         t.setPadding(dp(16), dp(9), dp(16), dp(9));
         t.setFocusable(true);
         t.setFocusableInTouchMode(true);
@@ -413,7 +418,7 @@ public class MainActivity extends Activity {
         head.setText("ЭКВАЛАЙЗЕР");
         head.setTextColor(C_DIM);
         head.setTextSize(scale(11f, 9f, 14f));
-        head.setLetterSpacing(0.16f);
+        spacing(head, 0.16f);
         eqPanel.addView(head);
 
         // пресеты
@@ -560,11 +565,16 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    /** Подключить эквалайзер к аудио-сессии текущего плеера. */
+    /** Запомнить сессию плеера. Эквалайзер подключается лениво, при открытии панели. */
     private void attachEq(int sessionId) {
-        eqAudioSession = sessionId;
-        if (sessionId == 0) return;
-        if (eq.attach(sessionId)) {
+        pendingEqSession = sessionId;
+    }
+
+    /** Реально подключить эквалайзер (только когда пользователь открыл панель). */
+    private void ensureEq() {
+        if (eq.ready() || pendingEqSession == 0) return;
+        eqAudioSession = pendingEqSession;
+        if (eq.attach(pendingEqSession)) {
             eqOn = true;
             fillPresets((LinearLayout) eqPanel.getChildAt(1));
             refreshEqText();
@@ -576,6 +586,7 @@ public class MainActivity extends Activity {
         if (eqPanel.getVisibility() == View.VISIBLE) {
             eqPanel.setVisibility(View.GONE);
         } else {
+            ensureEq();
             fillPresets((LinearLayout) eqPanel.getChildAt(1));
             refreshEqText();
             eqPanel.setVisibility(View.VISIBLE);
@@ -595,6 +606,9 @@ public class MainActivity extends Activity {
         applyLayout();
 
         if (!item.isTv) {
+            radioUrl = item.id;
+            radioAttempt = 0;
+            radioStep = 0;
             setStatus("Подключение к радио…");
             startRadio(item.id);
         } else {
@@ -666,9 +680,8 @@ public class MainActivity extends Activity {
                                 if (playing) startStream(url, audioOnly, name);
                             }
                         }, 1500);
-                    } else if (audioOnly && radioFallback == null) {
-                        setStatus("Пробую второй плеер…");
-                        startRadio(url);
+                    } else if (audioOnly) {
+                        radioNextAttempt(url, "ExoPlayer");
                     } else {
                         setStatus("Ошибка потока — выберите другой канал");
                     }
@@ -704,16 +717,25 @@ public class MainActivity extends Activity {
         if (!audioOnly) ui.postDelayed(liveTick, 15000);
     }
 
-    /** Радио: MediaPlayer первым — он корректно читает ICY-метаданные AAC. */
+    /**
+     * Радио: три попытки подряд.
+     * 1) MediaPlayer + https (правильно читает ICY-метаданные AAC)
+     * 2) ExoPlayer + https
+     * 3) MediaPlayer + http (если на устройстве старый TLS)
+     */
     private void startRadio(final String url) {
-        if (radioRounds++ >= 2) {
-            setStatus("Радио недоступно — попробуйте позже");
-            return;
-        }
         stopAll();
+        radioAttempt++;
         try {
             radioFallback = new MediaPlayer();
-            radioFallback.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                radioFallback.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build());
+            } else {
+                radioFallback.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            }
             radioFallback.setDataSource(url);
             radioFallback.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(MediaPlayer mp) {
@@ -724,15 +746,32 @@ public class MainActivity extends Activity {
             });
             radioFallback.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 @Override public boolean onError(MediaPlayer mp, int what, int extra) {
-                    setStatus("Пробую второй плеер…");
-                    startStream(url, true, null);
+                    radioNextAttempt(url, "MediaPlayer " + what + "/" + extra);
                     return true;
                 }
             });
             radioFallback.prepareAsync();
         } catch (Exception e) {
-            startStream(url, true, null);
+            radioNextAttempt(url, "исключение " + e.getClass().getSimpleName());
         }
+    }
+
+    /** Следующая попытка воспроизведения радио. */
+    private void radioNextAttempt(String url, String why) {
+        android.util.Log.w("TVRadio", "радио: шаг " + radioStep + " не удался (" + why + ")");
+        radioStep++;
+        if (radioStep == 1) {
+            setStatus("Пробую другой плеер…");
+            startStream(url, true, null);
+            return;
+        }
+        if (radioStep == 2 && url.startsWith("https://")) {
+            String plain = "http://" + url.substring(8);
+            setStatus("Пробую без шифрования…");
+            startRadio(plain);
+            return;
+        }
+        setStatus("Радио недоступно — выберите другую станцию");
     }
 
     private void stopAll() {
@@ -833,6 +872,21 @@ public class MainActivity extends Activity {
         float k = w / 800f;
         float v = base * Math.max(0.75f, Math.min(1.6f, k));
         return Math.max(min, Math.min(max, v));
+    }
+
+    /** На Android 4.x TLS 1.2 выключен по умолчанию — включаем вручную, иначе https не откроется. */
+    private void enableModernTls() {
+        if (android.os.Build.VERSION.SDK_INT >= 21) return;
+        try {
+            javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+            ctx.init(null, null, null);
+            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(ctx.getSocketFactory());
+        } catch (Exception ignored) {}
+    }
+
+    /** setLetterSpacing появился только в Android 5.0 — на 4.x просто пропускаем. */
+    private void spacing(TextView t, float v) {
+        if (android.os.Build.VERSION.SDK_INT >= 21) t.setLetterSpacing(v);
     }
 
     private int dp(int v) {

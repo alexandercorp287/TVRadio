@@ -8,8 +8,8 @@ android {
         applicationId "ru.tvradio"
         minSdk 24
         targetSdk 33
-        versionCode 20
-        versionName "2.8"
+        versionCode 23
+        versionName "3.0"
     }
 
     buildTypes {
