@@ -3,21 +3,23 @@ package ru.tvradio;
 import android.app.Activity;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.ArrayAdapter;
-import android.widget.Button;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
+import android.widget.GridView;
 import android.widget.LinearLayout;
-import android.widget.ListView;
 import android.widget.TextView;
 
 import androidx.annotation.OptIn;
@@ -33,22 +35,34 @@ import java.util.List;
 
 import ru.tvradio.util.Rutube;
 
+/**
+ * ТВ-стиль: тёмный интерфейс, крупные плитки каналов с номерами,
+ * подсветка фокуса, верхняя строка с вкладками и нижняя подсказка.
+ */
 public class MainActivity extends Activity {
+
+    // ---- палитра ----
+    private static final int C_BG      = 0xFF0B0D12;
+    private static final int C_HEADER  = 0xFF12151D;
+    private static final int C_TEXT    = 0xFFFFFFFF;
+    private static final int C_DIM     = 0xFF8B93A5;
+    private static final int C_ACCENT  = 0xFF5FB3FF;
 
     private ExoPlayer player;
     private MediaPlayer radioFallback;
     private SurfaceView surface;
-    private TextView title, status, listHeader;
-    private LinearLayout root, sidePanel, videoBox;
-    private ListView list;
-    private Button btnTv, btnRadio;
+    private String currentName = "";
+    private LinearLayout root, sidePanel, videoBox, tabs;
+    private TextView tabTv, tabRadio;
+    private GridView grid;
+    private TextView footer;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean tvMode = true;
     private boolean playing = false;
     private List<Data.Item> items;
     private int retries = 0;
-    private int radioRounds = 0;   // защита от пинг-понга плееров
+    private int radioRounds = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -56,78 +70,143 @@ public class MainActivity extends Activity {
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        int pad = dp(12);
-
         root = new LinearLayout(this);
-        root.setBackgroundColor(Color.rgb(14, 14, 18));
-        root.setOrientation(LinearLayout.HORIZONTAL);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(C_BG);
 
-        // ---------- видео ----------
+        // ================= верхняя строка =================
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(C_HEADER);
+        header.setPadding(dp(20), dp(10), dp(16), dp(10));
+        root.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView logo = new TextView(this);
+        logo.setText("ТВ и РАДИО");
+        logo.setTextColor(C_TEXT);
+        logo.setTypeface(Typeface.DEFAULT_BOLD);
+        logo.setTextSize(scale(17f, 13f, 24f));
+        logo.setLetterSpacing(0.12f);
+        header.addView(logo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        header.addView(tabs, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        tabTv = makeTab("ТЕЛЕКАНАЛЫ");
+        tabRadio = makeTab("РАДИО");
+        tabs.addView(tabTv);
+        tabs.addView(tabRadio);
+        tabTv.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { switchMode(true); }
+        });
+        tabRadio.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { switchMode(false); }
+        });
+
+        // ================= тело =================
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        root.addView(body, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // ---- видео ----
         videoBox = new LinearLayout(this);
         videoBox.setOrientation(LinearLayout.VERTICAL);
         videoBox.setBackgroundColor(Color.BLACK);
-        root.addView(videoBox);
+        body.addView(videoBox);
 
         FrameLayout videoFrame = new FrameLayout(this);
-        videoBox.addView(videoFrame);
+        videoBox.addView(videoFrame, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         surface = new SurfaceView(this);
         videoFrame.addView(surface, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        title = new TextView(this);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(scale(20f, 14f, 26f));
-        title.setPadding(dp(16), dp(10), dp(16), dp(4));
-        title.setText("Выберите канал");
-        videoFrame.addView(title);
 
-        status = new TextView(this);
-        status.setTextColor(Color.rgb(150, 205, 150));
-        status.setTextSize(scale(12f, 10f, 16f));
-        status.setPadding(dp(16), dp(36), dp(16), dp(4));
-        videoFrame.addView(status);
-
-        // ---------- панель со списком ----------
+        // ---- панель каналов ----
         sidePanel = new LinearLayout(this);
         sidePanel.setOrientation(LinearLayout.VERTICAL);
-        sidePanel.setPadding(pad, pad, pad, pad);
-        root.addView(sidePanel);
+        sidePanel.setBackgroundColor(0xFF0E1118);
+        sidePanel.setPadding(dp(12), dp(12), dp(12), dp(8));
+        body.addView(sidePanel);
 
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        TextView head = new TextView(this);
+        head.setText("ВЫБОР");
+        head.setTextColor(C_DIM);
+        head.setTextSize(scale(11f, 9f, 13f));
+        head.setLetterSpacing(0.18f);
+        head.setPadding(dp(6), 0, 0, dp(8));
+        sidePanel.addView(head);
 
-        btnTv = new Button(this);
-        btnTv.setText("ТВ");
-        btnTv.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { switchMode(true); }
+        grid = new GridView(this);
+        grid.setNumColumns(2);
+        grid.setVerticalSpacing(dp(8));
+        grid.setHorizontalSpacing(dp(8));
+        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        grid.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        grid.setClipToPadding(false);
+        grid.setPadding(0, 0, 0, dp(4));
+        grid.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                play(items.get(position));
+            }
         });
+        sidePanel.addView(grid);
 
-        btnRadio = new Button(this);
-        btnRadio.setText("Радио");
-        btnRadio.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { switchMode(false); }
-        });
-
-        LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tabs.addView(btnTv, tabLp);
-        tabs.addView(btnRadio, tabLp);
-        sidePanel.addView(tabs);
-
-        listHeader = new TextView(this);
-        listHeader.setTextColor(Color.rgb(200, 200, 210));
-        listHeader.setTextSize(13);
-        listHeader.setPadding(dp(2), pad / 2, 0, pad / 4);
-        sidePanel.addView(listHeader);
-
-        list = new ListView(this);
-        list.setBackgroundColor(Color.rgb(22, 22, 28));
-        list.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        sidePanel.addView(list);
+        // ================= нижняя подсказка =================
+        footer = new TextView(this);
+        footer.setText(HINT);
+        footer.setTextColor(C_DIM);
+        footer.setTextSize(scale(11f, 9f, 14f));
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        footer.setBackgroundColor(C_HEADER);
+        footer.setPadding(dp(20), dp(7), dp(20), dp(7));
+        root.addView(footer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setContentView(root);
         applyLayout();
         switchMode(true);
+    }
+
+    /** Сообщение показываем в нижней строке, чтобы не залезать на видео. */
+    private void setStatus(String msg) {
+        if (footer == null) return;
+        if (msg == null || msg.length() == 0) {
+            footer.setText(currentName.length() > 0
+                    ? currentName + "    ·    BACK — к списку"
+                    : HINT);
+        } else {
+            footer.setText(msg);
+        }
+    }
+
+    private static final String HINT = "OK — смотреть    ← → ↑ ↓ — выбор    BACK — к списку";
+
+    // ================= мелкие помощники UI =================
+
+    private TextView makeTab(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(C_DIM);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextSize(scale(12f, 10f, 15f));
+        t.setLetterSpacing(0.08f);
+        t.setPadding(dp(16), dp(9), dp(16), dp(9));
+        t.setFocusable(true);
+        t.setBackgroundColor(Color.TRANSPARENT);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(6), 0, 0, 0);
+        t.setLayoutParams(lp);
+        return t;
     }
 
     private boolean isWide() {
@@ -136,35 +215,32 @@ public class MainActivity extends Activity {
         return wDp >= 600 && wDp > hDp;   // ТВ / планшет в ландшафте
     }
 
-    /**
-     * Ландшафт всегда. Панель занимает долю ширины экрана (не фикс. dp),
-     * поэтому раскладка сама подстраивается под телефон, планшет и ТВ.
-     */
+    /** Ландшафт всегда. Панель — доля ширины экрана, поэтому масштабируется сама. */
     private void applyLayout() {
         int screenW = getResources().getDisplayMetrics().widthPixels;
 
         if (playing && !isWide()) {
-            // телефон: во время просмотра видео на весь экран
             sidePanel.setVisibility(View.GONE);
             sidePanel.setLayoutParams(new LinearLayout.LayoutParams(0, 0));
             videoBox.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         } else {
             sidePanel.setVisibility(View.VISIBLE);
-            int panelW = (int) (screenW * (isWide() ? 0.30f : 0.38f));
-            panelW = Math.max(dp(200), Math.min(panelW, dp(430)));
-            sidePanel.setLayoutParams(new LinearLayout.LayoutParams(panelW, ViewGroup.LayoutParams.MATCH_PARENT));
-            videoBox.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            int panelW = (int) (screenW * (isWide() ? 0.34f : 0.40f));
+            panelW = Math.max(dp(240), Math.min(panelW, dp(520)));
+            sidePanel.setLayoutParams(new LinearLayout.LayoutParams(
+                    panelW, ViewGroup.LayoutParams.MATCH_PARENT));
+            videoBox.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         }
 
-        videoBox.getChildAt(0).setLayoutParams(
-                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        grid.setNumColumns(screenW >= dp(900) ? 2 : 2);
     }
 
     @Override
     public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
-        root.setOrientation(LinearLayout.HORIZONTAL);
+        root.setOrientation(LinearLayout.VERTICAL);
         applyLayout();
     }
 
@@ -173,26 +249,52 @@ public class MainActivity extends Activity {
     private void switchMode(boolean tv) {
         tvMode = tv;
         items = tv ? Data.tv() : Data.radio();
-        listHeader.setText(tv ? "Телеканалы (" + items.size() + ")" : "Радио (" + items.size() + ")");
+        grid.setAdapter(new ChannelAdapter());
+        highlightTab();
+    }
 
-        ArrayAdapter<Data.Item> ad = new ArrayAdapter<Data.Item>(this, android.R.layout.simple_list_item_1, items) {
-            @Override public View getView(int position, View convertView, ViewGroup parent) {
-                TextView v = (TextView) super.getView(position, convertView, parent);
-                v.setTextColor(Color.WHITE);
-                v.setTextSize(scale(16f, 13f, 20f));
-                v.setPadding(dp(10), dp(14), dp(10), dp(14));
-                return v;
-            }
-        };
-        list.setAdapter(ad);
-        list.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
-            @Override public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                play(items.get(position));
-            }
-        });
+    private void highlightTab() {
+        tabTv.setTextColor(tvMode ? C_ACCENT : C_DIM);
+        tabRadio.setTextColor(tvMode ? C_DIM : C_ACCENT);
+        tabTv.setBackgroundColor(tvMode ? 0xFF1A2438 : Color.TRANSPARENT);
+        tabRadio.setBackgroundColor(tvMode ? Color.TRANSPARENT : 0xFF1A2438);
+    }
 
-        btnTv.setEnabled(!tv);
-        btnRadio.setEnabled(tv);
+    /** Плитка канала: номер + название, подсветка при фокусе. */
+    private class ChannelAdapter extends BaseAdapter {
+        @Override public int getCount() { return items.size(); }
+        @Override public Object getItem(int i) { return items.get(i); }
+        @Override public long getItemId(int i) { return i; }
+
+        @Override public View getView(int position, View convertView, ViewGroup parent) {
+            LinearLayout tile = new LinearLayout(MainActivity.this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER_VERTICAL);
+            tile.setPadding(dp(12), dp(10), dp(10), dp(10));
+            tile.setBackgroundResource(R.drawable.tile_selector);
+            tile.setFocusable(true);
+
+            Data.Item it = items.get(position);
+
+            TextView num = new TextView(MainActivity.this);
+            num.setText(it.isTv ? (position + 1 < 10 ? "0" + (position + 1) : "" + (position + 1)) : "FM");
+            num.setTextColor(C_ACCENT);
+            num.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            num.setTextSize(scale(11f, 9f, 14f));
+            tile.addView(num);
+
+            TextView name = new TextView(MainActivity.this);
+            name.setText(it.name);
+            name.setTextColor(C_TEXT);
+            name.setTextSize(scale(14f, 11f, 18f));
+            name.setMaxLines(2);
+            name.setLineSpacing(dp(1), 1f);
+            tile.addView(name);
+
+            tile.setLayoutParams(new GridView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+            return tile;
+        }
     }
 
     // ================= воспроизведение =================
@@ -201,19 +303,19 @@ public class MainActivity extends Activity {
         stopAll();
         retries = 0;
         radioRounds = 0;
-        title.setText(item.name);
+        currentName = item.name;
         playing = true;
         applyLayout();
 
         if (!item.isTv) {
-            status.setText("Подключение к радио…");
+            setStatus("Подключение к радио…");
             startRadio(item.id);
         } else {
-            status.setText("Получаю поток…");
+            setStatus("Получаю поток…");
             Rutube.resolve(item.id, ui, new Rutube.Callback() {
                 @Override public void onUrl(final String url) {
                     if (url == null) {
-                        status.setText("Поток не найден, попробуйте другой канал");
+                        setStatus("Поток не найден, попробуйте другой канал");
                         return;
                     }
                     startStream(url, false, null);
@@ -222,14 +324,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    /**
-     * @param audioOnly  радио (только звук, AAC)
-     * @param name       имя станции для повтора
-     */
     @OptIn(markerClass = UnstableApi.class)
     private void startStream(final String url, final boolean audioOnly, final String name) {
         stopAll();
-        status.setText("Буферизация…");
+        setStatus("");
 
         try {
             DefaultLoadControl load = new DefaultLoadControl.Builder()
@@ -243,9 +341,8 @@ public class MainActivity extends Activity {
             if (audioOnly) {
                 mb.setMimeType(MimeTypes.AUDIO_AAC);
             } else {
-                // live HLS: держимся у живого края, а не в буфере
                 mb.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
-                        .setTargetOffsetMs(4000)      // 4 c от края — компромисс стабильность/задержка
+                        .setTargetOffsetMs(4000)
                         .setMinPlaybackSpeed(0.97f)
                         .setMaxPlaybackSpeed(1.08f)
                         .build());
@@ -256,29 +353,29 @@ public class MainActivity extends Activity {
             player.addListener(new Player.Listener() {
                 @Override public void onPlaybackStateChanged(int state) {
                     if (state == Player.STATE_READY) {
-                        status.setText(audioOnly ? "Играет радио" : "Идёт воспроизведение");
+                        setStatus("");
                         if (!audioOnly) seekLiveEdge();
                     } else if (state == Player.STATE_BUFFERING) {
-                        status.setText("Буферизация…");
+                        setStatus("Буферизация…");
                     } else if (state == Player.STATE_ENDED) {
-                        status.setText("Поток завершён");
+                        setStatus("Поток завершён");
                     }
                 }
 
                 @Override public void onPlayerError(PlaybackException e) {
                     if (retries < 2) {
                         retries++;
-                        status.setText("Переподключение (" + retries + ")…");
+                        setStatus("Переподключение (" + retries + ")…");
                         ui.postDelayed(new Runnable() {
                             @Override public void run() {
                                 if (playing) startStream(url, audioOnly, name);
                             }
                         }, 1500);
                     } else if (audioOnly && radioFallback == null) {
-                        status.setText("Пробую резервный плеер…");
+                        setStatus("Пробую второй плеер…");
                         startRadio(url);
                     } else {
-                        status.setText("Ошибка потока — выберите другой канал");
+                        setStatus("Ошибка потока — выберите другой канал");
                     }
                 }
             });
@@ -286,11 +383,10 @@ public class MainActivity extends Activity {
             player.prepare();
             startLiveWatchdog(audioOnly);
         } catch (Exception e) {
-            status.setText("Ошибка: " + e.getMessage());
+            setStatus("Ошибка: " + e.getMessage());
         }
     }
 
-    /** Для live-потоков: если отстали от края больше чем на 12 c — догоняем. */
     private void seekLiveEdge() {
         if (player == null) return;
         try {
@@ -316,7 +412,7 @@ public class MainActivity extends Activity {
     /** Радио: MediaPlayer первым — он корректно читает ICY-метаданные AAC. */
     private void startRadio(final String url) {
         if (radioRounds++ >= 2) {
-            status.setText("Радио недоступно — попробуйте позже");
+            setStatus("Радио недоступно — попробуйте позже");
             return;
         }
         stopAll();
@@ -326,13 +422,13 @@ public class MainActivity extends Activity {
             radioFallback.setDataSource(url);
             radioFallback.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(MediaPlayer mp) {
-                    status.setText("Играет радио");
+                    setStatus("Играет радио");
                     mp.start();
                 }
             });
             radioFallback.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 @Override public boolean onError(MediaPlayer mp, int what, int extra) {
-                    status.setText("Пробую второй плеер…");
+                    setStatus("Пробую второй плеер…");
                     startStream(url, true, null);
                     return true;
                 }
@@ -357,16 +453,17 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ================= назад =================
+    // ================= клавиши =================
 
     @Override
     public boolean onKeyDown(int code, KeyEvent ev) {
         if (playing && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU)) {
             playing = false;
             stopAll();
-            status.setText("");
+            currentName = "";
+            setStatus("");
             applyLayout();
-            list.requestFocus();
+            grid.requestFocus();
             return true;
         }
         return super.onKeyDown(code, ev);
@@ -393,7 +490,7 @@ public class MainActivity extends Activity {
     /** Масштаб шрифта от ширины экрана. */
     private float scale(float base, float min, float max) {
         float w = getResources().getConfiguration().screenWidthDp;
-        float k = w / 800f;               // 800 dp — эталон
+        float k = w / 800f;
         float v = base * Math.max(0.75f, Math.min(1.6f, k));
         return Math.max(min, Math.min(max, v));
     }
