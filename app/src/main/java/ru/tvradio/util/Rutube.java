@@ -17,13 +17,15 @@ import java.net.URL;
 public class Rutube {
 
     public interface Callback {
-        void onUrl(String url);   // null — поток не найден
+        void onUrl(String url);        // null — поток не найден
+        void onDenied(String reason);  // геоблок или лицензионное ограничение
     }
 
     public static void resolve(final String videoId, final Handler ui, final Callback cb) {
         new Thread(new Runnable() {
             @Override public void run() {
                 String url = null;
+                String denied = null;
                 HttpURLConnection c = null;
                 try {
                     c = (HttpURLConnection) new URL(
@@ -32,13 +34,26 @@ public class Rutube {
                     c.setConnectTimeout(15000);
                     c.setReadTimeout(15000);
 
-                    BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+                    int code = c.getResponseCode();
+                    java.io.InputStream in = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
+                    BufferedReader r = new BufferedReader(new InputStreamReader(in, "UTF-8"));
                     StringBuilder sb = new StringBuilder();
                     String line;
                     while ((line = r.readLine()) != null) sb.append(line);
                     r.close();
 
-                    JSONObject o = new JSONObject(sb.toString());
+                    String body = sb.toString();
+
+                    // 403/451 или явный отказ доступа — это геоблок, а не «нет потока»
+                    if (code == 403 || code == 451
+                            || body.contains("\"allowed\":false")
+                            || body.contains("недоступно в вашей стране")
+                            || body.contains("not available in your country")
+                            || body.contains("по решению правообладателя")) {
+                        denied = "Канал недоступен в вашем регионе (решение правообладателя)";
+                    }
+
+                    JSONObject o = new JSONObject(body);
                     if (o.has("live_streams")) {
                         JSONObject ls = o.getJSONObject("live_streams");
                         if (ls.has("hls")) {
@@ -59,8 +74,12 @@ public class Rutube {
                 }
 
                 final String result = url;
+                final String why = denied;
                 ui.post(new Runnable() {
-                    @Override public void run() { cb.onUrl(result); }
+                    @Override public void run() {
+                        if (result == null && why != null) cb.onDenied(why);
+                        else cb.onUrl(result);
+                    }
                 });
             }
         }).start();

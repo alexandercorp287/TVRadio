@@ -658,8 +658,42 @@ public class MainActivity extends Activity {
                     }
                     startStream(url, false, null);
                 }
+
+                @Override public void onDenied(String reason) {
+                    // геоблок: показываем поверх видео понятное объяснение
+                    setStatus(reason + " · нужен российский IP или VPN");
+                    deniedOverlay(reason);
+                }
             });
         }
+    }
+
+    /** Крупное пояснение поверх видео, если канал закрыт по региону. */
+    private void deniedOverlay(String reason) {
+        if (wave == null) return;
+        TextView t = new TextView(this);
+        t.setText(reason + "\n\nВключите российский IP — VPN на телевизоре или на роутере — и выберите канал снова.");
+        t.setTextColor(C_TEXT);
+        t.setTextSize(scale(15f, 12f, 20f));
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(40), dp(30), dp(40), dp(30));
+        t.setBackgroundColor(0xE60B0D12);
+
+        FrameLayout frame = (FrameLayout) videoBox.getChildAt(0);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        frame.addView(t, lp);
+
+        // уберём через 8 секунд
+        final TextView victim = t;
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                try {
+                    ViewGroup parent = (ViewGroup) victim.getParent();
+                    if (parent != null) parent.removeView(victim);
+                } catch (Exception ignored) {}
+            }
+        }, 8000);
     }
 
     @OptIn(markerClass = UnstableApi.class)
