@@ -34,6 +34,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import java.util.List;
 
 import ru.tvradio.util.Eq;
+import ru.tvradio.util.RadioWave;
 import ru.tvradio.util.Rutube;
 
 /**
@@ -70,6 +71,8 @@ public class MainActivity extends Activity {
     private final Eq eq = new Eq();
     private LinearLayout eqPanel;
     private TextView eqFabView;
+    private RadioWave wave;
+    private boolean radioMode = false;   // true — играет радио (эквалайзер доступен)
     private TextView eqBandText;
     private int eqBand = 0;
     private boolean eqOn = true;
@@ -136,6 +139,11 @@ public class MainActivity extends Activity {
 
         surface = new SurfaceView(this);
         videoFrame.addView(surface, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        wave = new RadioWave(this);
+        wave.setVisibility(View.GONE);
+        videoFrame.addView(wave, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         buildEqPanel(videoFrame);
@@ -260,7 +268,18 @@ public class MainActivity extends Activity {
         int screenW = getResources().getDisplayMetrics().widthPixels;
 
         if (header != null) header.setVisibility(playing ? View.GONE : View.VISIBLE);
-        if (eqFabView != null) eqFabView.setVisibility(playing ? View.VISIBLE : View.GONE);
+
+        // ТВ: нижняя табличка тоже убирается, остаётся только картинка
+        boolean hideFooter = playing && !radioMode;
+        if (footer != null) footer.setVisibility(hideFooter ? View.GONE : View.VISIBLE);
+        boolean showEq = playing && radioMode;
+        if (eqFabView != null) eqFabView.setVisibility(showEq ? View.VISIBLE : View.GONE);
+        if (!showEq && eqPanel != null) eqPanel.setVisibility(View.GONE);
+        if (wave != null) {
+            wave.setVisibility(radioMode && playing ? View.VISIBLE : View.GONE);
+            if (radioMode && playing) wave.startRunning(); else wave.stopRunning();
+        }
+        if (surface != null) surface.setVisibility(radioMode ? View.GONE : View.VISIBLE);
 
         if (playing) {
             sidePanel.setVisibility(View.GONE);
@@ -552,6 +571,7 @@ public class MainActivity extends Activity {
         retries = 0;
         radioRounds = 0;
         currentName = item.name;
+        radioMode = !item.isTv;
         playing = true;
         applyLayout();
 
@@ -740,9 +760,12 @@ public class MainActivity extends Activity {
                 return true;
             }
             playing = false;
+            radioMode = false;
             stopAll();
             eq.release();
             eqPanel.setVisibility(View.GONE);
+            if (wave != null) { wave.stopRunning(); wave.setVisibility(View.GONE); }
+            if (surface != null) surface.setVisibility(View.VISIBLE);
             currentName = "";
             setStatus("");
             applyLayout();
