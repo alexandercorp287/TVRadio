@@ -185,11 +185,13 @@ public class MainActivity extends Activity {
         sidePanel.addView(head);
 
         grid = new GridView(this);
+        grid.setId(1001);
         grid.setNumColumns(2);
         grid.setVerticalSpacing(dp(8));
         grid.setHorizontalSpacing(dp(8));
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        grid.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        grid.setSelector(R.drawable.tile_highlight);
+        grid.setDrawSelectorOnTop(true);
         grid.setClipToPadding(false);
         grid.setPadding(0, 0, 0, dp(4));
         grid.setLayoutParams(new LinearLayout.LayoutParams(
@@ -217,6 +219,14 @@ public class MainActivity extends Activity {
         setContentView(root);
         applyLayout();
         switchMode(true);
+
+        // ТВ: сразу ставим фокус на список, чтобы пульт работал без лишних нажатий
+        grid.post(new Runnable() {
+            @Override public void run() {
+                grid.requestFocus();
+                grid.setSelection(0);
+            }
+        });
     }
 
     /** Сообщение показываем в нижней строке, чтобы не залезать на видео. */
@@ -321,8 +331,9 @@ public class MainActivity extends Activity {
         highlightTab();
         ui.post(new Runnable() {
             @Override public void run() {
-                if (grid != null && grid.getChildCount() > 0) {
-                    grid.getChildAt(0).requestFocus();
+                if (grid != null) {
+                    grid.requestFocus();
+                    if (grid.getCount() > 0) grid.setSelection(0);
                 }
             }
         });
@@ -346,15 +357,9 @@ public class MainActivity extends Activity {
             tile.setOrientation(LinearLayout.VERTICAL);
             tile.setGravity(Gravity.CENTER_VERTICAL);
             tile.setPadding(dp(12), dp(10), dp(10), dp(10));
-            tile.setBackgroundResource(R.drawable.tile_selector);
-            tile.setFocusable(true);
-            tile.setClickable(true);
-            tile.setFocusableInTouchMode(false);
-
-            final int pos = position;
-            tile.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { play(items.get(pos)); }
-            });
+            tile.setBackgroundResource(R.drawable.tile);
+            tile.setFocusable(false);
+            tile.setClickable(false);
 
             Data.Item it = items.get(position);
 
@@ -748,7 +753,7 @@ public class MainActivity extends Activity {
             }
         }
 
-        if (playing && code == KeyEvent.KEYCODE_MENU) {
+        if (playing && radioMode && code == KeyEvent.KEYCODE_MENU) {
             toggleEqPanel();
             return true;
         }
