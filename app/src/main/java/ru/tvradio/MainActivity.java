@@ -80,7 +80,10 @@ public class MainActivity extends Activity {
     private int eqBand = 0;
     private boolean eqOn = true;
     private int eqAudioSession = 0;
-    private int pendingEqSession = 0;   // подключаем только когда панель реально открыли
+    private int pendingEqSession = 0;
+    private boolean eqWanted = false;          // пользователь открывал эквалайзер
+    private short[] eqLevels = new short[0];   // сохранённые уровни полос
+    private int eqPresetIdx = 0;   // подключаем только когда панель реально открыли
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -464,7 +467,7 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { nudge((short) 100); }
         }));
         row.addView(eqBtn("СБРОС", new View.OnClickListener() {
-            @Override public void onClick(View v) { eq.reset(); refreshEqText(); }
+            @Override public void onClick(View v) { eq.reset(); eqPresetIdx = 0; saveEqLevels(); refreshEqText(); }
         }));
         row.addView(eqBtn("ЗАКРЫТЬ", new View.OnClickListener() {
             @Override public void onClick(View v) { eqPanel.setVisibility(View.GONE); }
@@ -515,10 +518,13 @@ public class MainActivity extends Activity {
             if (v > max) v = max;
             eq.setBandLevel(b, v);
         }
+        eqPresetIdx = idx;
+        saveEqLevels();
         refreshEqText();
     }
 
     private void changeBand(int dir) {
+        saveEqLevels();
         int bands = eq.bands();
         if (bands <= 0) return;
         eqBand = (eqBand + dir + bands) % bands;
@@ -531,6 +537,7 @@ public class MainActivity extends Activity {
         if (eqBand >= 0 && eqBand < eq.bands()) {
             eq.setBandLevel(eqBand, (short) (eq.bandLevel(eqBand) + millibel));
         }
+        saveEqLevels();
         refreshEqText();
     }
 
@@ -565,33 +572,63 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    /** Запомнить сессию плеера. Эквалайзер подключается лениво, при открытии панели. */
-    private void attachEq(int sessionId) {
-        pendingEqSession = sessionId;
+    /** Сохранить текущие уровни полос, чтобы восстановить их после перезапуска плеера. */
+    private void saveEqLevels() {
+        int b = eq.bands();
+        if (b <= 0) return;
+        eqLevels = new short[b];
+        for (int i = 0; i < b; i++) eqLevels[i] = eq.bandLevel(i);
     }
 
-    /** Реально подключить эквалайзер (только когда пользователь открыл панель). */
-    private void ensureEq() {
-        if (eq.ready() || pendingEqSession == 0) return;
-        eqAudioSession = pendingEqSession;
-        if (eq.attach(pendingEqSession)) {
-            eqOn = true;
-            fillPresets((LinearLayout) eqPanel.getChildAt(1));
-            refreshEqText();
+    /** Применить сохранённые уровни к свежеподключённому эквалайзеру. */
+    private void restoreEqLevels() {
+        if (!eq.ready()) return;
+        int bands = eq.bands();
+        for (int i = 0; i < bands && i < eqLevels.length; i++) {
+            eq.setBandLevel(i, eqLevels[i]);
         }
+    }
+
+    /**
+     * Подключить эквалайзер к НОВОМУ (ещё не играющему) MediaPlayer.
+     * Делать это нужно до setDataSource/prepare — иначе на многих прошивках
+     * привязка AudioEffect к живой сессии останавливает воспроизведение.
+     */
+    private void attachEqToNewPlayer(MediaPlayer mp) {
+        if (!eqWanted || mp == null) return;
+        try {
+            int session = mp.getAudioSessionId();
+            if (session == 0) return;
+            if (eq.attach(session)) {
+                eqOn = true;
+                if (eqLevels.length > 0) restoreEqLevels();
+                else if (eqPresetIdx > 0) applyPreset(eqPresetIdx);
+                fillPresets((LinearLayout) eqPanel.getChildAt(1));
+                refreshEqText();
+            }
+        } catch (Exception ignored) {}
     }
 
     private void toggleEqPanel() {
         if (eqPanel == null) return;
         if (eqPanel.getVisibility() == View.VISIBLE) {
             eqPanel.setVisibility(View.GONE);
-        } else {
-            ensureEq();
-            fillPresets((LinearLayout) eqPanel.getChildAt(1));
-            refreshEqText();
-            eqPanel.setVisibility(View.VISIBLE);
-            eqPanel.requestFocus();
+            return;
         }
+
+        eqWanted = true;
+
+        // радио играет через MediaPlayer, а эквалайзер к нему ещё не привязан —
+        // перезапускаем поток, чтобы AudioEffect встал до start()
+        if (radioMode && !eq.ready() && radioUrl != null) {
+            setStatus("Включаю эквалайзер…");
+            startRadio(radioUrl);
+        }
+
+        fillPresets((LinearLayout) eqPanel.getChildAt(1));
+        refreshEqText();
+        eqPanel.setVisibility(View.VISIBLE);
+        eqPanel.requestFocus();
     }
 
     // ================= воспроизведение =================
@@ -648,16 +685,18 @@ public class MainActivity extends Activity {
                         .setMaxPlaybackSpeed(1.08f)
                         .build());
             }
+            if (eqWanted) {
+                try {
+                    int session = player.getAudioSessionId();
+                    if (session != 0 && eq.attach(session)) {
+                        eqOn = true;
+                        if (eqLevels.length > 0) restoreEqLevels();
+                    }
+                } catch (Exception ignored) {}
+            }
+
             player.setMediaItem(mb.build());
             player.setPlayWhenReady(true);
-
-            ui.postDelayed(new Runnable() {
-                @Override public void run() {
-                    if (player != null) {
-                        try { attachEq(player.getAudioSessionId()); } catch (Exception ignored) {}
-                    }
-                }
-            }, 400);
 
             player.addListener(new Player.Listener() {
                 @Override public void onPlaybackStateChanged(int state) {
@@ -736,12 +775,12 @@ public class MainActivity extends Activity {
             } else {
                 radioFallback.setAudioStreamType(AudioManager.STREAM_MUSIC);
             }
+            attachEqToNewPlayer(radioFallback);   // строго до prepare
             radioFallback.setDataSource(url);
             radioFallback.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(MediaPlayer mp) {
                     setStatus("Играет радио");
                     mp.start();
-                    try { attachEq(mp.getAudioSessionId()); } catch (Exception ignored) {}
                 }
             });
             radioFallback.setOnErrorListener(new MediaPlayer.OnErrorListener() {
