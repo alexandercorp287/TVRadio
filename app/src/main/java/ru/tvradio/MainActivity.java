@@ -153,6 +153,8 @@ public class MainActivity extends Activity {
         grid.setPadding(0, 0, 0, dp(4));
         grid.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        grid.setFocusable(true);
+        grid.setFocusableInTouchMode(true);
         grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
                 play(items.get(position));
@@ -251,6 +253,13 @@ public class MainActivity extends Activity {
         items = tv ? Data.tv() : Data.radio();
         grid.setAdapter(new ChannelAdapter());
         highlightTab();
+        ui.post(new Runnable() {
+            @Override public void run() {
+                if (grid != null && grid.getChildCount() > 0) {
+                    grid.getChildAt(0).requestFocus();
+                }
+            }
+        });
     }
 
     private void highlightTab() {
@@ -273,6 +282,13 @@ public class MainActivity extends Activity {
             tile.setPadding(dp(12), dp(10), dp(10), dp(10));
             tile.setBackgroundResource(R.drawable.tile_selector);
             tile.setFocusable(true);
+            tile.setClickable(true);
+            tile.setFocusableInTouchMode(false);
+
+            final int pos = position;
+            tile.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { play(items.get(pos)); }
+            });
 
             Data.Item it = items.get(position);
 
@@ -457,6 +473,20 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int code, KeyEvent ev) {
+        // OK / Enter по текущему фокусу — работаем даже если фокус на самом GridView
+        if (code == KeyEvent.KEYCODE_DPAD_CENTER
+                || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            View f = getCurrentFocus();
+            if (f != null && f.getId() == grid.getId()) {
+                int pos = grid.getSelectedItemPosition();
+                if (pos >= 0 && pos < items.size()) {
+                    play(items.get(pos));
+                    return true;
+                }
+            }
+        }
+
         if (playing && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU)) {
             playing = false;
             stopAll();
