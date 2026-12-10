@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
     private boolean playing = false;
     private List<Data.Item> items;
     private int retries = 0;
+    private int radioRounds = 0;   // защита от пинг-понга плееров
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -192,13 +193,14 @@ public class MainActivity extends Activity {
     private void play(Data.Item item) {
         stopAll();
         retries = 0;
+        radioRounds = 0;
         title.setText(item.name);
         playing = true;
         applyLayout();
 
         if (!item.isTv) {
             status.setText("Подключение к радио…");
-            startStream(item.id, true, item.name);
+            startRadio(item.id);
         } else {
             status.setText("Получаю поток…");
             Rutube.resolve(item.id, ui, new Rutube.Callback() {
@@ -267,7 +269,7 @@ public class MainActivity extends Activity {
                         }, 1500);
                     } else if (audioOnly && radioFallback == null) {
                         status.setText("Пробую резервный плеер…");
-                        startRadioFallback(url);
+                        startRadio(url);
                     } else {
                         status.setText("Ошибка потока — выберите другой канал");
                     }
@@ -304,8 +306,12 @@ public class MainActivity extends Activity {
         if (!audioOnly) ui.postDelayed(liveTick, 15000);
     }
 
-    /** Резервный плеер для радио: MediaPlayer корректно читает ICY-метаданные AAC. */
-    private void startRadioFallback(final String url) {
+    /** Радио: MediaPlayer первым — он корректно читает ICY-метаданные AAC. */
+    private void startRadio(final String url) {
+        if (radioRounds++ >= 2) {
+            status.setText("Радио недоступно — попробуйте позже");
+            return;
+        }
         stopAll();
         try {
             radioFallback = new MediaPlayer();
@@ -319,13 +325,14 @@ public class MainActivity extends Activity {
             });
             radioFallback.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 @Override public boolean onError(MediaPlayer mp, int what, int extra) {
-                    status.setText("Радио недоступно (" + what + "/" + extra + ")");
+                    status.setText("Пробую второй плеер…");
+                    startStream(url, true, null);
                     return true;
                 }
             });
             radioFallback.prepareAsync();
         } catch (Exception e) {
-            status.setText("Ошибка радио: " + e.getMessage());
+            startStream(url, true, null);
         }
     }
 
