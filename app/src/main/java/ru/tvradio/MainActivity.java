@@ -9,15 +9,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.KeyEvent;
-import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -25,52 +20,78 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
+import androidx.annotation.OptIn;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.ExoPlayer;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.List;
 
-public class MainActivity extends Activity implements SurfaceHolder.Callback {
+import ru.tvradio.util.Rutube;
 
-    private MediaPlayer player;
+public class MainActivity extends Activity {
+
+    private ExoPlayer player;
+    private MediaPlayer radioFallback;
     private SurfaceView surface;
-    private SurfaceHolder holder;
     private TextView title, status, listHeader;
-    private LinearLayout leftPanel, rootLayout;
+    private LinearLayout root, sidePanel, videoBox;
     private ListView list;
     private Button btnTv, btnRadio;
-    private FrameLayout videoBox;
-
-    private WebView web;
-    private boolean streamFound = false;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean tvMode = true;
+    private boolean playing = false;
     private List<Data.Item> items;
+    private int retries = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
-        // не даём устройству уходить в сон, пока приложение на экране
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        int pad = dp(14);
+        int pad = dp(12);
 
-        rootLayout = new LinearLayout(this);
-        rootLayout.setOrientation(LinearLayout.HORIZONTAL);
-        rootLayout.setBackgroundColor(Color.rgb(16, 16, 20));
+        root = new LinearLayout(this);
+        root.setBackgroundColor(Color.rgb(14, 14, 18));
+        root.setOrientation(isWide() ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+
+        // ---------- видео ----------
+        videoBox = new LinearLayout(this);
+        videoBox.setOrientation(LinearLayout.VERTICAL);
+        videoBox.setBackgroundColor(Color.BLACK);
+        root.addView(videoBox);
+
+        FrameLayout videoFrame = new FrameLayout(this);
+        videoBox.addView(videoFrame);
+
+        surface = new SurfaceView(this);
+        videoFrame.addView(surface, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        title = new TextView(this);
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(isWide() ? 20 : 16);
+        title.setPadding(dp(16), dp(10), dp(16), dp(4));
+        title.setText("Выберите канал");
+        videoFrame.addView(title);
+
+        status = new TextView(this);
+        status.setTextColor(Color.rgb(150, 205, 150));
+        status.setTextSize(12);
+        status.setPadding(dp(16), dp(36), dp(16), dp(4));
+        videoFrame.addView(status);
 
         // ---------- панель со списком ----------
-        LinearLayout left = new LinearLayout(this);
-        leftPanel = left;
-        left.setOrientation(LinearLayout.VERTICAL);
-        left.setPadding(pad, pad, pad / 2, pad);
-        applyPanelWidth();
+        sidePanel = new LinearLayout(this);
+        sidePanel.setOrientation(LinearLayout.VERTICAL);
+        sidePanel.setPadding(pad, pad, pad, pad);
+        root.addView(sidePanel);
 
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
@@ -90,83 +111,53 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tabs.addView(btnTv, tabLp);
         tabs.addView(btnRadio, tabLp);
-        left.addView(tabs);
+        sidePanel.addView(tabs);
 
         listHeader = new TextView(this);
         listHeader.setTextColor(Color.rgb(200, 200, 210));
-        listHeader.setTextSize(14);
-        listHeader.setPadding(0, pad / 2, 0, pad / 4);
-        left.addView(listHeader);
+        listHeader.setTextSize(13);
+        listHeader.setPadding(dp(2), pad / 2, 0, pad / 4);
+        sidePanel.addView(listHeader);
 
         list = new ListView(this);
+        list.setBackgroundColor(Color.rgb(22, 22, 28));
         list.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        list.setBackgroundColor(Color.rgb(24, 24, 30));
-        left.addView(list);
+        sidePanel.addView(list);
 
-        // ---------- видео ----------
-        videoBox = new FrameLayout(this);
-        videoBox.setBackgroundColor(Color.BLACK);
-        videoBox.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-
-        surface = new SurfaceView(this);
-        holder = surface.getHolder();
-        holder.addCallback(this);
-        videoBox.addView(surface, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        title = new TextView(this);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(20);
-        title.setPadding(dp(20), dp(12), dp(20), dp(6));
-        title.setText("Выберите канал");
-        videoBox.addView(title);
-
-        status = new TextView(this);
-        status.setTextColor(Color.rgb(160, 200, 160));
-        status.setTextSize(13);
-        status.setPadding(dp(20), dp(44), dp(20), dp(6));
-        videoBox.addView(status);
-
-        rootLayout.addView(left);
-        rootLayout.addView(videoBox);
-        setContentView(rootLayout);
-
+        setContentView(root);
+        applyLayout();
         switchMode(true);
-
-        // регион важен: от него зависит, какой поток отдаст сайт каналов
-        Region.detect(new Runnable() {
-            @Override public void run() {
-                ui.post(new Runnable() {
-                    @Override public void run() {
-                        if (tvMode) switchMode(true);
-                        String where = Region.describe();
-                        if (where.length() > 0) {
-                            status.setText("Регион: " + where + " (код " + Data.REGION + ")");
-                        }
-                    }
-                });
-            }
-        });
     }
 
-    /** Телевизор/планшет — панель сбоку, телефон — на всю ширину. */
-    private void applyPanelWidth() {
-        if (leftPanel == null) return;
-        boolean wide = isWideScreen();
-        int w = wide ? dp(340) : ViewGroup.LayoutParams.MATCH_PARENT;
-        leftPanel.setLayoutParams(new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT));
-    }
-
-    private boolean isWideScreen() {
+    private boolean isWide() {
         int wDp = getResources().getConfiguration().screenWidthDp;
         int hDp = getResources().getConfiguration().screenHeightDp;
-        return wDp >= 600 && wDp > hDp;   // телевизор, планшет в ландшафте
+        return wDp >= 600 && wDp > hDp;   // ТВ / планшет в ландшафте
+    }
+
+    private void applyLayout() {
+        if (isWide()) {
+            sidePanel.setLayoutParams(new LinearLayout.LayoutParams(dp(340), ViewGroup.LayoutParams.MATCH_PARENT));
+            videoBox.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            videoBox.getChildAt(0).setLayoutParams(
+                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        } else {
+            int vh = playing ? ViewGroup.LayoutParams.MATCH_PARENT : dp(220);
+            videoBox.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, vh));
+            videoBox.getChildAt(0).setLayoutParams(
+                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                            playing ? 0 : vh, playing ? 1f : 0f));
+            sidePanel.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, playing ? 0f : 1f));
+            sidePanel.setVisibility(playing ? View.INVISIBLE : View.VISIBLE);
+        }
     }
 
     @Override
-    public void onConfigurationChanged(Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        applyPanelWidth();
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        root.setOrientation(isWide() ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        applyLayout();
     }
 
     // ================= режимы =================
@@ -174,17 +165,14 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private void switchMode(boolean tv) {
         tvMode = tv;
         items = tv ? Data.tv() : Data.radio();
-        String where = Region.describe();
-        listHeader.setText(tv
-                ? "Телеканалы (" + items.size() + ")" + (where.length() > 0 ? " · " + where : "")
-                : "Радио (" + items.size() + ")");
+        listHeader.setText(tv ? "Телеканалы (" + items.size() + ")" : "Радио (" + items.size() + ")");
 
         ArrayAdapter<Data.Item> ad = new ArrayAdapter<Data.Item>(this, android.R.layout.simple_list_item_1, items) {
             @Override public View getView(int position, View convertView, ViewGroup parent) {
                 TextView v = (TextView) super.getView(position, convertView, parent);
                 v.setTextColor(Color.WHITE);
                 v.setTextSize(16);
-                v.setPadding(dp(10), dp(12), dp(10), dp(12));
+                v.setPadding(dp(10), dp(14), dp(10), dp(14));
                 return v;
             }
         };
@@ -197,204 +185,189 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
         btnTv.setEnabled(!tv);
         btnRadio.setEnabled(tv);
-        showPanel();
     }
 
     // ================= воспроизведение =================
 
     private void play(Data.Item item) {
         stopAll();
+        retries = 0;
         title.setText(item.name);
-        hidePanel();
+        playing = true;
+        applyLayout();
 
         if (!item.isTv) {
-            status.setText("Подключение…");
-            startStream(item.id);
-        } else if (item.isPage()) {
-            sniffPage(item.id);
+            status.setText("Подключение к радио…");
+            startStream(item.id, true, item.name);
         } else {
             status.setText("Получаю поток…");
-            resolveRutube(item.id);
-        }
-    }
-
-    /** Rutube: m3u8 через api/play/options/<id>. */
-    private void resolveRutube(final String videoId) {
-        new Thread(new Runnable() {
-            @Override public void run() {
-                String url = null;
-                String err = null;
-                try {
-                    HttpURLConnection c = (HttpURLConnection) new URL(
-                            "https://rutube.ru/api/play/options/" + videoId + "/?format=json").openConnection();
-                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android TV)");
-                    c.setConnectTimeout(15000);
-                    c.setReadTimeout(15000);
-                    BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = r.readLine()) != null) sb.append(line);
-                    r.close();
-
-                    JSONObject o = new JSONObject(sb.toString());
-                    if (o.has("live_streams")) {
-                        JSONObject ls = o.getJSONObject("live_streams");
-                        if (ls.has("hls")) {
-                            JSONArray hls = ls.getJSONArray("hls");
-                            if (hls.length() > 0) url = hls.getJSONObject(0).getString("url");
-                        }
+            Rutube.resolve(item.id, ui, new Rutube.Callback() {
+                @Override public void onUrl(final String url) {
+                    if (url == null) {
+                        status.setText("Поток не найден, попробуйте другой канал");
+                        return;
                     }
-                    if (url == null && o.has("video_balancer")) {
-                        JSONObject vb = o.getJSONObject("video_balancer");
-                        if (vb.has("m3u8")) url = vb.getString("m3u8");
-                    }
-                } catch (Exception e) {
-                    err = e.getMessage();
+                    startStream(url, false, null);
                 }
-
-                final String u = url;
-                final String e2 = err;
-                ui.post(new Runnable() {
-                    @Override public void run() {
-                        if (u == null) {
-                            status.setText("Поток не найден" + (e2 == null ? "" : ": " + e2));
-                            return;
-                        }
-                        startStream(u);
-                    }
-                });
-            }
-        }).start();
+            });
+        }
     }
 
     /**
-     * Каналы pervyi-tv.online: страница отдаёт поток только через плеер сайта,
-     * поэтому грузим её в WebView и перехватываем запрос к .m3u8.
+     * @param audioOnly  радио (только звук, AAC)
+     * @param name       имя станции для повтора
      */
-    private boolean retryNoRegion = false;
-
-    private void sniffPage(final String pageUrl) {
-        status.setText("Открываю канал…");
-        streamFound = false;
-
-        web = new WebView(this);
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setUserAgentString("Mozilla/5.0 (Linux; Android 11; TV) AppleWebKit/537.36 "
-                + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-
-        web.setWebViewClient(new WebViewClient() {
-            @Override
-            public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                try {
-                    String u = request.getUrl().toString();
-                    if (!streamFound && u.contains(".m3u8")) {
-                        streamFound = true;
-                        final String stream = u;
-                        ui.post(new Runnable() {
-                            @Override public void run() {
-                                status.setText("Нашёл поток, запускаю…");
-                                removeWeb();
-                                startStream(stream);
-                            }
-                        });
-                    }
-                } catch (Exception ignored) {}
-                return null;
-            }
-        });
-
-        videoBox.addView(web, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        web.loadUrl(pageUrl);
-
-        // если поток не пришёл — один раз повторяем без параметра региона
-        ui.postDelayed(new Runnable() {
-            @Override public void run() {
-                if (streamFound || web == null) return;
-                if (!retryNoRegion && pageUrl.indexOf("region=") > 0) {
-                    retryNoRegion = true;
-                    String plain = pageUrl.replaceAll("[?&]region=[0-9]+", "");
-                    status.setText("Повтор без региона…");
-                    removeWeb();
-                    sniffPage(plain);
-                    return;
-                }
-                status.setText("Плеер сайта (Back — список)");
-            }
-        }, 10000);
-    }
-
-    private void removeWeb() {
-        if (web != null) {
-            try { web.stopLoading(); } catch (Exception ignored) {}
-            try { videoBox.removeView(web); } catch (Exception ignored) {}
-            try { web.destroy(); } catch (Exception ignored) {}
-            web = null;
-        }
-    }
-
-    private void startStream(String url) {
+    @OptIn(markerClass = UnstableApi.class)
+    private void startStream(final String url, final boolean audioOnly, final String name) {
+        stopAll();
         status.setText("Буферизация…");
+
         try {
-            player = new MediaPlayer();
-            player.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            if (holder != null) player.setDisplay(holder);
-            player.setDataSource(url);
-            player.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-                @Override public void onPrepared(MediaPlayer mp) {
-                    status.setText("Идёт воспроизведение");
-                    mp.start();
+            DefaultLoadControl load = new DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(3000, 15000, 800, 1500)
+                    .build();
+
+            player = new ExoPlayer.Builder(this).setLoadControl(load).build();
+            player.setVideoSurfaceView(audioOnly ? null : surface);
+
+            MediaItem.Builder mb = new MediaItem.Builder().setUri(url);
+            if (audioOnly) {
+                mb.setMimeType(MimeTypes.AUDIO_AAC);
+            } else {
+                // live HLS: держимся у живого края, а не в буфере
+                mb.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
+                        .setTargetOffsetMs(4000)      // 4 c от края — компромисс стабильность/задержка
+                        .setMinPlaybackSpeed(0.97f)
+                        .setMaxPlaybackSpeed(1.08f)
+                        .build());
+            }
+            player.setMediaItem(mb.build());
+            player.setPlayWhenReady(true);
+
+            player.addListener(new Player.Listener() {
+                @Override public void onPlaybackStateChanged(int state) {
+                    if (state == Player.STATE_READY) {
+                        status.setText(audioOnly ? "Играет радио" : "Идёт воспроизведение");
+                        if (!audioOnly) seekLiveEdge();
+                    } else if (state == Player.STATE_BUFFERING) {
+                        status.setText("Буферизация…");
+                    } else if (state == Player.STATE_ENDED) {
+                        status.setText("Поток завершён");
+                    }
+                }
+
+                @Override public void onPlayerError(PlaybackException e) {
+                    if (retries < 2) {
+                        retries++;
+                        status.setText("Переподключение (" + retries + ")…");
+                        ui.postDelayed(new Runnable() {
+                            @Override public void run() {
+                                if (playing) startStream(url, audioOnly, name);
+                            }
+                        }, 1500);
+                    } else if (audioOnly && radioFallback == null) {
+                        status.setText("Пробую резервный плеер…");
+                        startRadioFallback(url);
+                    } else {
+                        status.setText("Ошибка потока — выберите другой канал");
+                    }
                 }
             });
-            player.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                @Override public boolean onError(MediaPlayer mp, int what, int extra) {
-                    status.setText("Ошибка воспроизведения (" + what + "/" + extra + ") — попробуйте другой канал");
-                    return true;
-                }
-            });
-            player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                @Override public void onCompletion(MediaPlayer mp) { status.setText("Поток завершён"); }
-            });
-            player.prepareAsync();
+
+            player.prepare();
+            startLiveWatchdog(audioOnly);
         } catch (Exception e) {
             status.setText("Ошибка: " + e.getMessage());
         }
     }
 
+    /** Для live-потоков: если отстали от края больше чем на 12 c — догоняем. */
+    private void seekLiveEdge() {
+        if (player == null) return;
+        try {
+            long off = player.getCurrentLiveOffset();
+            if (off > 12000) player.seekToDefaultPosition();
+        } catch (Exception ignored) {}
+    }
+
+    private final Runnable liveTick = new Runnable() {
+        @Override public void run() {
+            if (playing && player != null) {
+                seekLiveEdge();
+                ui.postDelayed(this, 15000);
+            }
+        }
+    };
+
+    private void startLiveWatchdog(boolean audioOnly) {
+        ui.removeCallbacks(liveTick);
+        if (!audioOnly) ui.postDelayed(liveTick, 15000);
+    }
+
+    /** Резервный плеер для радио: MediaPlayer корректно читает ICY-метаданные AAC. */
+    private void startRadioFallback(final String url) {
+        stopAll();
+        try {
+            radioFallback = new MediaPlayer();
+            radioFallback.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            radioFallback.setDataSource(url);
+            radioFallback.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+                @Override public void onPrepared(MediaPlayer mp) {
+                    status.setText("Играет радио");
+                    mp.start();
+                }
+            });
+            radioFallback.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+                @Override public boolean onError(MediaPlayer mp, int what, int extra) {
+                    status.setText("Радио недоступно (" + what + "/" + extra + ")");
+                    return true;
+                }
+            });
+            radioFallback.prepareAsync();
+        } catch (Exception e) {
+            status.setText("Ошибка радио: " + e.getMessage());
+        }
+    }
+
     private void stopAll() {
-        removeWeb();
+        ui.removeCallbacks(liveTick);
         if (player != null) {
-            try { player.stop(); } catch (Exception ignored) {}
+            try { player.setPlayWhenReady(false); } catch (Exception ignored) {}
             try { player.release(); } catch (Exception ignored) {}
             player = null;
         }
-    }
-
-    // ================= панель =================
-
-    private void hidePanel() {
-        if (leftPanel != null) leftPanel.setVisibility(View.GONE);
-    }
-
-    private void showPanel() {
-        if (leftPanel != null) {
-            leftPanel.setVisibility(View.VISIBLE);
-            list.requestFocus();
+        if (radioFallback != null) {
+            try { radioFallback.stop(); } catch (Exception ignored) {}
+            try { radioFallback.release(); } catch (Exception ignored) {}
+            radioFallback = null;
         }
     }
+
+    // ================= назад =================
 
     @Override
     public boolean onKeyDown(int code, KeyEvent ev) {
-        if (leftPanel != null && leftPanel.getVisibility() != View.VISIBLE
-                && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU)) {
+        if (playing && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU)) {
+            playing = false;
             stopAll();
-            showPanel();
+            status.setText("");
+            applyLayout();
+            list.requestFocus();
             return true;
         }
         return super.onKeyDown(code, ev);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (player != null) try { player.setPlayWhenReady(false); } catch (Exception ignored) {}
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (player != null && playing) try { player.setPlayWhenReady(true); } catch (Exception ignored) {}
     }
 
     @Override
@@ -402,14 +375,6 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         super.onDestroy();
         stopAll();
     }
-
-    // ================= surface =================
-
-    @Override public void surfaceCreated(SurfaceHolder h) {
-        if (player != null) { try { player.setDisplay(h); } catch (Exception ignored) {} }
-    }
-    @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {}
-    @Override public void surfaceDestroyed(SurfaceHolder h) {}
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
