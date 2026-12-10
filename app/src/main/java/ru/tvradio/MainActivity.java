@@ -121,6 +121,11 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { switchMode(false); }
         });
 
+        tabTv.setId(2001);
+        tabRadio.setId(2002);
+        tabTv.setNextFocusDownId(1001);
+        tabRadio.setNextFocusDownId(1001);
+
         // ================= тело =================
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.HORIZONTAL);
@@ -198,6 +203,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         grid.setFocusable(true);
         grid.setFocusableInTouchMode(true);
+        grid.setNextFocusUpId(2001);
         grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
                 play(items.get(position));
@@ -241,7 +247,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private static final String HINT = "OK — смотреть    ← → ↑ ↓ — выбор    BACK — к списку";
+    private static final String HINT = "OK — смотреть    ← → ↑ ↓ — выбор    MENU — ТВ/радио";
     private static final String HINT_PLAY = "MENU — эквалайзер    BACK — к списку";
 
     // ================= мелкие помощники UI =================
@@ -255,7 +261,9 @@ public class MainActivity extends Activity {
         t.setLetterSpacing(0.08f);
         t.setPadding(dp(16), dp(9), dp(16), dp(9));
         t.setFocusable(true);
-        t.setBackgroundColor(Color.TRANSPARENT);
+        t.setFocusableInTouchMode(true);
+        t.setClickable(true);
+        t.setBackgroundResource(R.drawable.tile_selector);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(dp(6), 0, 0, 0);
@@ -339,11 +347,17 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Переключить ТВ <-> Радио (для пультов без прямого доступа к вкладкам). */
+    private void toggleMode() {
+        switchMode(!tvMode);
+    }
+
     private void highlightTab() {
         tabTv.setTextColor(tvMode ? C_ACCENT : C_DIM);
         tabRadio.setTextColor(tvMode ? C_DIM : C_ACCENT);
-        tabTv.setBackgroundColor(tvMode ? 0xFF1A2438 : Color.TRANSPARENT);
-        tabRadio.setBackgroundColor(tvMode ? Color.TRANSPARENT : 0xFF1A2438);
+        tabTv.getPaint().setFakeBoldText(true);
+        // «вверх» из списка ведёт на активную вкладку
+        if (grid != null) grid.setNextFocusUpId(tvMode ? 2001 : 2002);
     }
 
     /** Плитка канала: номер + название, подсветка при фокусе. */
@@ -751,6 +765,21 @@ public class MainActivity extends Activity {
                     return true;
                 }
             }
+        }
+
+        // MENU вне просмотра — переключение ТВ/Радио (на пультах без вкладок)
+        if (!playing && code == KeyEvent.KEYCODE_MENU) {
+            toggleMode();
+            return true;
+        }
+
+        // OK/Enter на вкладке
+        if (!playing && (code == KeyEvent.KEYCODE_DPAD_CENTER
+                || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            View f = getCurrentFocus();
+            if (f != null && f.getId() == 2001) { switchMode(true); return true; }
+            if (f != null && f.getId() == 2002) { switchMode(false); return true; }
         }
 
         if (playing && radioMode && code == KeyEvent.KEYCODE_MENU) {
