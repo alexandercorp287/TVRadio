@@ -33,6 +33,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 
 import java.util.List;
 
+import ru.tvradio.util.Eq;
 import ru.tvradio.util.Rutube;
 
 /**
@@ -64,6 +65,15 @@ public class MainActivity extends Activity {
     private List<Data.Item> items;
     private int retries = 0;
     private int radioRounds = 0;
+
+    // эквалайзер
+    private final Eq eq = new Eq();
+    private LinearLayout eqPanel;
+    private TextView eqFabView;
+    private TextView eqBandText;
+    private int eqBand = 0;
+    private boolean eqOn = true;
+    private int eqAudioSession = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -128,6 +138,28 @@ public class MainActivity extends Activity {
         videoFrame.addView(surface, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        buildEqPanel(videoFrame);
+
+        final TextView eqFab = new TextView(this);
+        eqFab.setText("ЭКВАЛАЙЗЕР");
+        eqFab.setTextColor(C_TEXT);
+        eqFab.setTextSize(scale(11f, 9f, 14f));
+        eqFab.setLetterSpacing(0.1f);
+        eqFab.setPadding(dp(14), dp(9), dp(14), dp(9));
+        eqFab.setBackgroundResource(R.drawable.tile_selector);
+        eqFab.setFocusable(true);
+        eqFab.setClickable(true);
+        eqFab.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { toggleEqPanel(); }
+        });
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fabLp.gravity = Gravity.TOP | Gravity.END;
+        fabLp.setMargins(0, dp(12), dp(14), 0);
+        videoFrame.addView(eqFab, fabLp);
+        eqFabView = eqFab;
+        eqFab.setVisibility(View.GONE);
+
 
         // ---- панель каналов ----
         sidePanel = new LinearLayout(this);
@@ -184,7 +216,7 @@ public class MainActivity extends Activity {
         if (footer == null) return;
         if (msg == null || msg.length() == 0) {
             footer.setText(currentName.length() > 0
-                    ? currentName + "    ·    BACK — к списку"
+                    ? currentName + "    ·    " + HINT_PLAY
                     : HINT);
         } else {
             footer.setText(msg);
@@ -192,6 +224,7 @@ public class MainActivity extends Activity {
     }
 
     private static final String HINT = "OK — смотреть    ← → ↑ ↓ — выбор    BACK — к списку";
+    private static final String HINT_PLAY = "MENU — эквалайзер    BACK — к списку";
 
     // ================= мелкие помощники UI =================
 
@@ -227,6 +260,7 @@ public class MainActivity extends Activity {
         int screenW = getResources().getDisplayMetrics().widthPixels;
 
         if (header != null) header.setVisibility(playing ? View.GONE : View.VISIBLE);
+        if (eqFabView != null) eqFabView.setVisibility(playing ? View.VISIBLE : View.GONE);
 
         if (playing) {
             sidePanel.setVisibility(View.GONE);
@@ -326,6 +360,191 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    // ================= эквалайзер =================
+
+    /** Панель эквалайзера поверх видео: пресеты + полосы −1/+1 дБ. */
+    private void buildEqPanel(FrameLayout host) {
+        eqPanel = new LinearLayout(this);
+        eqPanel.setOrientation(LinearLayout.VERTICAL);
+        eqPanel.setBackgroundColor(0xE6101319);
+        eqPanel.setPadding(dp(14), dp(10), dp(14), dp(10));
+        eqPanel.setVisibility(View.GONE);
+
+        TextView head = new TextView(this);
+        head.setText("ЭКВАЛАЙЗЕР");
+        head.setTextColor(C_DIM);
+        head.setTextSize(scale(11f, 9f, 14f));
+        head.setLetterSpacing(0.16f);
+        eqPanel.addView(head);
+
+        // пресеты
+        LinearLayout presets = new LinearLayout(this);
+        presets.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = dp(6);
+        eqPanel.addView(presets, plp);
+
+        // полоса + уровень
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(8);
+        eqPanel.addView(row, rlp);
+
+        row.addView(eqBtn("◀", new View.OnClickListener() {
+            @Override public void onClick(View v) { changeBand(-1); }
+        }));
+
+        eqBandText = new TextView(this);
+        eqBandText.setTextColor(C_TEXT);
+        eqBandText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        eqBandText.setTextSize(scale(14f, 11f, 18f));
+        eqBandText.setGravity(Gravity.CENTER);
+        eqBandText.setPadding(dp(14), 0, dp(14), 0);
+        eqBandText.setMinWidth(dp(120));
+        row.addView(eqBandText);
+
+        row.addView(eqBtn("▶", new View.OnClickListener() {
+            @Override public void onClick(View v) { changeBand(1); }
+        }));
+
+        row.addView(spacer(dp(16)));
+
+        row.addView(eqBtn("−1 дБ", new View.OnClickListener() {
+            @Override public void onClick(View v) { nudge((short) -100); }
+        }));
+        row.addView(eqBtn("+1 дБ", new View.OnClickListener() {
+            @Override public void onClick(View v) { nudge((short) 100); }
+        }));
+        row.addView(eqBtn("СБРОС", new View.OnClickListener() {
+            @Override public void onClick(View v) { eq.reset(); refreshEqText(); }
+        }));
+        row.addView(eqBtn("ЗАКРЫТЬ", new View.OnClickListener() {
+            @Override public void onClick(View v) { eqPanel.setVisibility(View.GONE); }
+        }));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.BOTTOM;
+        host.addView(eqPanel, lp);
+    }
+
+    /** Пресеты в завис. от числа полос: плоский/бас/вокал/рок/классика. */
+    private void fillPresets(LinearLayout host) {
+        host.removeAllViews();
+        int bands = eq.bands();
+        if (bands <= 0) {
+            host.addView(eqBtn("ЭКВАЛАЙЗЕР НЕДОСТУПЕН", new View.OnClickListener() {
+                @Override public void onClick(View v) { eqPanel.setVisibility(View.GONE); }
+            }));
+            return;
+        }
+        String[] names = {"ПЛОСКИЙ", "БАС", "ВОКАЛ", "РОК", "КЛАССИКА", "ПОП"};
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            host.addView(eqBtn(names[i], new View.OnClickListener() {
+                @Override public void onClick(View v) { applyPreset(idx); }
+            }));
+        }
+    }
+
+    private void applyPreset(int idx) {
+        int bands = eq.bands();
+        if (bands <= 0) return;
+        eq.reset();
+        short min = eq.minLevel(), max = eq.maxLevel();
+        short[] curve;
+        switch (idx) {
+            case 1: curve = new short[]{ 900, 600, 200, 0, -100, -100 }; break;      // бас
+            case 2: curve = new short[]{ -300, -100, 400, 700, 500, 0 }; break;      // вокал
+            case 3: curve = new short[]{ 600, 300, -100, 200, 500, 600 }; break;     // рок
+            case 4: curve = new short[]{ 400, 200, -100, 0, 300, 500 }; break;       // классика
+            case 5: curve = new short[]{ -100, 200, 500, 300, 0, -200 }; break;      // поп
+            default: curve = new short[]{ 0, 0, 0, 0, 0, 0 };                        // плоский
+        }
+        for (int b = 0; b < bands; b++) {
+            short v = curve[Math.min(curve.length - 1, b * curve.length / Math.max(1, bands))];
+            if (v < min) v = min;
+            if (v > max) v = max;
+            eq.setBandLevel(b, v);
+        }
+        refreshEqText();
+    }
+
+    private void changeBand(int dir) {
+        int bands = eq.bands();
+        if (bands <= 0) return;
+        eqBand = (eqBand + dir + bands) % bands;
+        refreshEqText();
+    }
+
+    private void nudge(short millibel) {
+        if (eq.bands() <= 0) return;
+        int session = 0;
+        if (eqBand >= 0 && eqBand < eq.bands()) {
+            eq.setBandLevel(eqBand, (short) (eq.bandLevel(eqBand) + millibel));
+        }
+        refreshEqText();
+    }
+
+    private void refreshEqText() {
+        if (eqBandText == null) return;
+        int bands = eq.bands();
+        if (bands <= 0) { eqBandText.setText("нет доступа"); return; }
+        if (eqBand >= bands) eqBand = 0;
+        eqBandText.setText(eq.bandFreq(eqBand) + " Гц   " + eq.levelText(eqBand));
+    }
+
+    private TextView eqBtn(String text, View.OnClickListener l) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(C_TEXT);
+        t.setTextSize(scale(12f, 10f, 15f));
+        t.setPadding(dp(12), dp(8), dp(12), dp(8));
+        t.setFocusable(true);
+        t.setClickable(true);
+        t.setBackgroundResource(R.drawable.tile_selector);
+        t.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, dp(6), 0);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private View spacer(int w) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(w, 1));
+        return v;
+    }
+
+    /** Подключить эквалайзер к аудио-сессии текущего плеера. */
+    private void attachEq(int sessionId) {
+        eqAudioSession = sessionId;
+        if (sessionId == 0) return;
+        if (eq.attach(sessionId)) {
+            eqOn = true;
+            fillPresets((LinearLayout) eqPanel.getChildAt(1));
+            refreshEqText();
+        }
+    }
+
+    private void toggleEqPanel() {
+        if (eqPanel == null) return;
+        if (eqPanel.getVisibility() == View.VISIBLE) {
+            eqPanel.setVisibility(View.GONE);
+        } else {
+            fillPresets((LinearLayout) eqPanel.getChildAt(1));
+            refreshEqText();
+            eqPanel.setVisibility(View.VISIBLE);
+            eqPanel.requestFocus();
+        }
+    }
+
     // ================= воспроизведение =================
 
     private void play(Data.Item item) {
@@ -378,6 +597,14 @@ public class MainActivity extends Activity {
             }
             player.setMediaItem(mb.build());
             player.setPlayWhenReady(true);
+
+            ui.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (player != null) {
+                        try { attachEq(player.getAudioSessionId()); } catch (Exception ignored) {}
+                    }
+                }
+            }, 400);
 
             player.addListener(new Player.Listener() {
                 @Override public void onPlaybackStateChanged(int state) {
@@ -453,6 +680,7 @@ public class MainActivity extends Activity {
                 @Override public void onPrepared(MediaPlayer mp) {
                     setStatus("Играет радио");
                     mp.start();
+                    try { attachEq(mp.getAudioSessionId()); } catch (Exception ignored) {}
                 }
             });
             radioFallback.setOnErrorListener(new MediaPlayer.OnErrorListener() {
@@ -500,9 +728,21 @@ public class MainActivity extends Activity {
             }
         }
 
-        if (playing && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU)) {
+        if (playing && code == KeyEvent.KEYCODE_MENU) {
+            toggleEqPanel();
+            return true;
+        }
+
+        if (playing && code == KeyEvent.KEYCODE_BACK) {
+            if (eqPanel != null && eqPanel.getVisibility() == View.VISIBLE) {
+                eqPanel.setVisibility(View.GONE);
+                setStatus("");
+                return true;
+            }
             playing = false;
             stopAll();
+            eq.release();
+            eqPanel.setVisibility(View.GONE);
             currentName = "";
             setStatus("");
             applyLayout();
