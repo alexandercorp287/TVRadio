@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
     private TextView tabTv, tabRadio;
     private GridView grid;
     private TextView footer;
+    private LinearLayout header;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean tvMode = true;
@@ -75,7 +76,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(C_BG);
 
         // ================= верхняя строка =================
-        LinearLayout header = new LinearLayout(this);
+        header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setBackgroundColor(C_HEADER);
@@ -217,11 +218,17 @@ public class MainActivity extends Activity {
         return wDp >= 600 && wDp > hDp;   // ТВ / планшет в ландшафте
     }
 
-    /** Ландшафт всегда. Панель — доля ширины экрана, поэтому масштабируется сама. */
+    /**
+     * Ландшафт всегда. Пока канал не выбран — панель занимает долю ширины.
+     * После включения канала панель убирается и плеер растягивается на весь экран
+     * (на телефоне, планшете и ТВ одинаково).
+     */
     private void applyLayout() {
         int screenW = getResources().getDisplayMetrics().widthPixels;
 
-        if (playing && !isWide()) {
+        if (header != null) header.setVisibility(playing ? View.GONE : View.VISIBLE);
+
+        if (playing) {
             sidePanel.setVisibility(View.GONE);
             sidePanel.setLayoutParams(new LinearLayout.LayoutParams(0, 0));
             videoBox.setLayoutParams(new LinearLayout.LayoutParams(
@@ -236,7 +243,13 @@ public class MainActivity extends Activity {
                     0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         }
 
-        grid.setNumColumns(screenW >= dp(900) ? 2 : 2);
+        // видео всегда заполняет свой контейнер целиком
+        FrameLayout frame = (FrameLayout) videoBox.getChildAt(0);
+        if (frame != null && frame.getChildCount() > 0) {
+            View v = frame.getChildAt(0);
+            v.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
     }
 
     @Override
